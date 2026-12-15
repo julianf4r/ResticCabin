@@ -110,16 +110,11 @@ async fn folders(app: tauri::AppHandle, multiple: bool, title: String) -> Result
 #[tauri::command]
 async fn info(app: tauri::AppHandle) -> Result<Value> {
     let home = app.path().home_dir().map_err(|e| e.to_string())?;
-    let sources: Vec<_> = ["Desktop", "Documents", "Pictures", "Downloads"]
-        .iter()
-        .map(|name| home.join(name))
-        .filter(|p| p.is_dir())
-        .collect();
     let version = tauri::async_runtime::spawn_blocking(engine::detect)
         .await
         .map_err(|e| e.to_string())?
         .map(|(_, version)| version);
-    Ok(json!({"version":version,"home":home,"sources":sources}))
+    Ok(json!({"version":version,"home":home}))
 }
 
 fn main() {

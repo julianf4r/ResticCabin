@@ -29,8 +29,6 @@
   --pine: #156166;
   --ink: #0c424c;
   --blue: #327bd4;
-  --purple: #8560d1;
-  --amber: #d98116;
   --teal: #119383;
   font:
     14px/1.5 -apple-system,
@@ -76,8 +74,6 @@
   --pine: #0c2d3f;
   --ink: #071d2c;
   --blue: #76b9ff;
-  --purple: #b599ff;
-  --amber: #ffbc64;
   --teal: #49d3bd;
 }
 * {
@@ -551,6 +547,15 @@ header {
   padding: 14px 21px;
   position: relative;
 }
+.empty.add-source {
+  width: 100%;
+  border: 1.5px dashed color-mix(in srgb, var(--accent) 30%, var(--line));
+  padding-block: clamp(38px, 8vh, 74px);
+}
+.add-source:hover {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--surface), var(--accent) 4%);
+}
 .source {
   gap: 15px;
   min-height: clamp(67px, 9.6vh, 86px);
@@ -590,12 +595,6 @@ header {
 }
 .blue {
   color: var(--blue);
-}
-.purple {
-  color: var(--purple);
-}
-.amber {
-  color: var(--amber);
 }
 .teal {
   color: var(--teal);

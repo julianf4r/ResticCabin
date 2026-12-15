@@ -28,14 +28,16 @@ test('desktop workflow from local build', async () => {
       window.__TAURI_INTERNALS__ = {
         metadata: { currentWindow: { label: 'main' } },
         transformCallback: () => 1,
-        invoke: async (cmd, { action } = {}) => {
+        invoke: async (cmd, { action, multiple } = {}) => {
           if (cmd === 'info')
             return {
               version: ++checks > 2 ? '0.20.0' : null,
               home,
-              sources: ['Desktop', 'Documents', 'Pictures', 'Downloads'].map((n) => home + '/' + n),
             }
-          if (cmd === 'folders') return ['/Volumes/Backup/Archive']
+          if (cmd === 'folders')
+            return multiple
+              ? ['/Volumes/Work/Projects', '/Volumes/Work/Photos']
+              : ['/Volumes/Backup/Archive']
           if (cmd !== 'execute') return
           if (action.type === 'open') return { root: action.root, snapshots: backups }
           if (action.type === 'backup') {
@@ -80,7 +82,8 @@ test('desktop workflow from local build', async () => {
           path: process.env.PREVIEW + '/' + name + '.png',
         })
     }
-    await page.getByText('文稿', { exact: true }).waitFor()
+    await page.getByRole('button', { name: '添加文件夹' }).waitFor()
+    assert.equal(await page.locator('.source').count(), 0)
     assert.equal(await page.title(), 'ResticCabin')
     assert.equal(await page.locator('.brand').innerText(), 'ResticCabin')
     await page.getByText('请先安装 Restic').waitFor()
@@ -102,7 +105,17 @@ test('desktop workflow from local build', async () => {
     await click('浅色')
     assert.equal(await page.locator('html').getAttribute('data-scheme'), 'light')
     await page.setViewportSize({ width: 880, height: 628 })
-    await page.getByText('文稿', { exact: true }).click()
+    assert.equal(await page.locator('.source').count(), 0)
+    await click('添加文件夹')
+    await page.getByText('已选 2 项').waitFor()
+    await click('添加文件夹')
+    assert.equal(await page.locator('.source').count(), 2)
+    await page.getByTitle('从列表移除').first().click()
+    await page.getByTitle('从列表移除').click()
+    await page.locator('.add-source').waitFor()
+    await click('添加文件夹')
+    await page.getByText('Photos', { exact: true }).click()
+    await page.getByText('已选 1 项').waitFor()
     await shot('compact')
     await click('新建仓库')
     await click('选择本机或外接硬盘上的文件夹')
@@ -113,6 +126,7 @@ test('desktop workflow from local build', async () => {
     await page.getByPlaceholder('再次输入密码').fill('test-secret')
     await click('创建仓库')
     await click('立即备份')
+    assert.equal(await page.locator('.path-box').innerText(), '/Volumes/Work/Projects')
     await click('开始备份')
     await page.locator('.stats').getByText('12 B').waitFor()
     await shot('connected')

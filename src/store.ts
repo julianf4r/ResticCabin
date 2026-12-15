@@ -51,10 +51,9 @@ export const prefs = ref<Preferences>(
 )
 export const page = ref<Page>('overview')
 export const detecting = ref(false)
-export const info = ref<{ version: string | null; home: string; sources: string[] }>({
+export const info = ref<{ version: string | null; home: string }>({
   version: null,
   home: '',
-  sources: [],
 })
 export const root = ref('')
 export const snapshots = ref<Snapshot[]>([])
@@ -76,7 +75,7 @@ export const dialog = ref<'create' | 'open' | 'backup' | 'restore' | 'done' | ''
 export const restoring = ref({ id: '', path: '/', parent: '', target: '' })
 const draft = ref<SourceList>({ extra: [], selected: [] })
 export const sources = computed(() => (root.value ? prefs.value.folders[root.value] : draft.value))
-export const paths = computed(() => [...new Set([...info.value.sources, ...sources.value.extra])])
+export const paths = computed(() => [...new Set([...sources.value.extra, ...sources.value.selected])])
 const windowHandle = getCurrentWindow()
 watch(prefs, (value) => localStorage.setItem('preferences', JSON.stringify(value)), { deep: true })
 const appearance = matchMedia('(prefers-color-scheme: dark)')

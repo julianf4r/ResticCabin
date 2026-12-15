@@ -42,6 +42,7 @@ import {
   job,
   snapshots,
   sources,
+  paths,
   notice,
   notify,
   basename,
@@ -76,7 +77,7 @@ function navigate(to: Page) {
 }
 function start() {
   if (!sources.value.selected.length) {
-    notify('请先勾选要备份的文件夹')
+    notify(paths.value.length ? '请先勾选要备份的文件夹' : '请先添加要备份的文件夹')
     return
   }
   dialog.value = 'backup'
