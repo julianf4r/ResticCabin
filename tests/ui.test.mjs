@@ -247,6 +247,18 @@ test('desktop workflow from local build', async () => {
     await page.locator('.stats').getByText('12 B').waitFor()
     await shot('connected')
     await page.locator('nav button').nth(1).click()
+    const snapshotRow = page.locator('.snapshot .row-link')
+    await snapshotRow.getByText('aaaaaaaa', { exact: true }).waitFor()
+    assert.doesNotMatch(await snapshotRow.innerText(), /Mac|Projects/)
+    const centers = await snapshotRow.locator('.source-icon, strong, code').evaluateAll((items) =>
+      items.map((item) => {
+        const { top, height } = item.getBoundingClientRect()
+        return top + height / 2
+      }),
+    )
+    assert.equal(centers.length, 3)
+    assert.ok(Math.max(...centers) - Math.min(...centers) < 1)
+    await shot('snapshots')
     await click('浏览')
     for (const name of levels.slice(0, -1)) {
       await page.locator('.row-link').getByText(name, { exact: true }).click()

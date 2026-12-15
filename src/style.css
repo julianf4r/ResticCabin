@@ -783,9 +783,6 @@ header {
 .row-link:hover strong {
   color: var(--accent);
 }
-.snapshot code {
-  margin-left: 6px;
-}
 .snapshot {
   gap: 23px;
 }

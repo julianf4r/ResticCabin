@@ -13,17 +13,7 @@ import {
   FolderOpen,
   Link2,
 } from '@lucide/vue'
-import {
-  snapshots,
-  list,
-  requestRestore,
-  date,
-  size,
-  page,
-  basename,
-  type Snapshot,
-  type Entry,
-} from './store'
+import { snapshots, list, requestRestore, date, size, page, type Snapshot, type Entry } from './store'
 
 const emit = defineEmits<{ navigate: [] }>()
 const query = ref('')
@@ -108,14 +98,8 @@ function go(path: string) {
       <div v-for="s in results" :key="s.id" class="row snapshot">
         <button class="grow row-link" @click="showSnapshot(s)">
           <span class="source-icon teal"><Layers /></span>
-          <span class="grow"
-            ><strong
-              >{{ date(s.time) }} <code>{{ s.short_id }}</code></strong
-            >
-            <small :title="s.paths.join('\n')"
-              >{{ s.hostname }} · {{ s.paths.map(basename).join('、') }}</small
-            ></span
-          >
+          <strong>{{ date(s.time) }}</strong>
+          <code>{{ s.short_id }}</code>
         </button>
         <span class="muted">{{ size(s.summary?.total_bytes_processed) }}</span>
         <button class="text" @click="showSnapshot(s)"><FolderOpen />浏览</button>
