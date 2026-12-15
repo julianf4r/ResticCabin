@@ -24,7 +24,6 @@ import {
   Archive,
   X,
   FolderLock,
-  Check,
 } from '@lucide/vue'
 import Landscape from './Landscape.vue'
 import Sources from './Sources.vue'
@@ -260,20 +259,6 @@ function forget(path: string) {
             </div>
           </template>
           <template v-else-if="page === 'settings'">
-            <section>
-              <div class="section-head"><h2>外观</h2></div>
-              <div class="card">
-                <button
-                  class="row option"
-                  v-for="[id, name, icon] in themes"
-                  :key="id"
-                  @click="prefs.theme = id"
-                >
-                  <component :is="icon" />{{ name
-                  }}<Check v-if="prefs.theme === id" class="right accent" />
-                </button>
-              </div>
-            </section>
             <section v-if="info.version">
               <div class="section-head">
                 <h2>本地仓库</h2>

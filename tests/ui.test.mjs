@@ -242,6 +242,10 @@ test('desktop workflow from local build', async () => {
     assert.equal(await page.evaluate(() => localStorage.preferences.includes('test-secret')), false)
     await click('设置')
     await page.getByText(/^ResticCabin \d+\.\d+\.\d+$/).waitFor()
+    assert.equal(await page.getByRole('heading', { name: '外观' }).count(), 0)
+    for (const name of ['浅色', '深色', '跟随系统']) {
+      assert.equal(await page.getByRole('button', { name, exact: true }).count(), 1)
+    }
     // Verify nested scrolling stays local when many repositories and backup sources are present.
     await page.evaluate(() => {
       const prefs = JSON.parse(localStorage.preferences)
