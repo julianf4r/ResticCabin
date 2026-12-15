@@ -18,7 +18,7 @@ jobs:
             target: x86_64-pc-windows-msvc
             bundle: nsis
             asset: ResticCabin-Windows-amd64-setup.exe
-          - runner: macos-15
+          - runner: macos-26
             target: aarch64-apple-darwin
             bundle: app
             asset: ResticCabin-macOS-arm64.zip
