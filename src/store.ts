@@ -71,7 +71,7 @@ export async function cancel() {
 export const progress = ref<Progress>({})
 export const notice = ref('')
 export const error = ref('')
-export const dialog = ref<'create' | 'open' | 'backup' | 'restore' | 'done' | ''>('')
+export const dialog = ref<'create' | 'open' | 'backup' | 'restore' | 'done' | 'clearHistory' | ''>('')
 export const restoring = ref({ id: '', path: '/', parent: '', target: '' })
 const draft = ref<SourceList>({ extra: [], selected: [] })
 export const sources = computed(() => (root.value ? prefs.value.folders[root.value] : draft.value))
@@ -160,6 +160,11 @@ export function notify(message: string) {
 }
 function report(e: unknown) {
   error.value = String(e)
+}
+export function clearHistory() {
+  prefs.value.history = []
+  dialog.value = ''
+  notify('日志已清空')
 }
 function log(label: string, detail: string, success = true) {
   const items = prefs.value.history

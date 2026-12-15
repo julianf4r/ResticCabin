@@ -22,6 +22,7 @@ import {
   ArrowUpFromLine,
   ChevronRight,
   Archive,
+  Trash2,
   X,
   FolderLock,
 } from '@lucide/vue'
@@ -248,6 +249,10 @@ function forget(path: string) {
               <p>备份、恢复和仓库检查的结果会显示在这里。</p>
             </div>
             <div class="card" v-else>
+              <div class="row">
+                <span class="muted">共 {{ prefs.history.length }} 条记录</span>
+                <button class="button right" @click="dialog = 'clearHistory'"><Trash2 />清空日志</button>
+              </div>
               <div class="row history" v-for="item in prefs.history" :key="item.time">
                 <CircleCheck v-if="item.success" class="accent" /><CircleAlert v-else class="danger" />
                 <div class="grow">

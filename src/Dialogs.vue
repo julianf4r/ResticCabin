@@ -14,6 +14,8 @@ import {
 } from '@lucide/vue'
 import {
   cancel,
+  clearHistory,
+  prefs,
   stopping,
   root,
   pretty,
@@ -43,6 +45,7 @@ const titles = {
   backup: '确认备份',
   restore: '恢复文件',
   done: '恢复完成',
+  clearHistory: '清空日志？',
 }
 const pct = computed(() =>
   progress.value.percent_done == null
@@ -218,6 +221,10 @@ function submit() {
             </div>
             <p class="hint"><ShieldCheck />将在所选位置新建子文件夹，保留原目录结构并验证恢复结果。</p>
           </template>
+          <p v-else-if="dialog === 'clearHistory'">
+            将永久删除本机上所有仓库的
+            {{ prefs.history.length }} 条活动记录。仓库、快照和备份文件不受影响。
+          </p>
           <template v-else-if="dialog === 'done'">
             <p class="hint"><CircleCheck />文件已恢复并通过校验，保存在以下位置</p>
             <ScrollArea class="path-box">{{ restoring.target }}</ScrollArea>
@@ -229,7 +236,15 @@ function submit() {
             <button v-if="dialog && dialog !== 'done'" type="button" class="button" @click="dismiss">
               取消
             </button>
-            <button class="button primary">
+            <button
+              v-if="dialog === 'clearHistory'"
+              type="button"
+              class="button destructive"
+              @click="clearHistory"
+            >
+              确认清空
+            </button>
+            <button v-else class="button primary">
               <LoaderCircle v-if="job" class="spin" />{{
                 job
                   ? '请稍候…'

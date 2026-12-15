@@ -243,6 +243,14 @@ code {
 .button.primary:hover {
   background: #086f60;
 }
+.button.destructive {
+  color: white;
+  background: #bb3939;
+  border-color: transparent;
+}
+.button.destructive:hover {
+  background: #a22c2c;
+}
 .icon-button {
   color: var(--muted);
   width: 30px;
