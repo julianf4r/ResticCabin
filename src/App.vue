@@ -1,0 +1,314 @@
+<script setup lang="ts">
+import { ref, onMounted, watch } from 'vue'
+import {
+  LayoutDashboard,
+  Layers,
+  Activity,
+  Settings2,
+  HardDrive,
+  Plus,
+  Sun,
+  Moon,
+  Monitor,
+  LockKeyhole,
+  FolderOpen,
+  RefreshCw,
+  ShieldCheck,
+  CircleCheck,
+  CircleAlert,
+  Clock3,
+  Files,
+  Database,
+  ArrowUpFromLine,
+  ChevronRight,
+  Archive,
+  X,
+  FolderLock,
+  Check,
+} from '@lucide/vue'
+import Landscape from './Landscape.vue'
+import Sources from './Sources.vue'
+import Snapshots from './Snapshots.vue'
+import Dialogs from './Dialogs.vue'
+import {
+  init,
+  detecting,
+  detectRestic,
+  page,
+  info,
+  prefs,
+  root,
+  dialog,
+  job,
+  snapshots,
+  sources,
+  notice,
+  notify,
+  basename,
+  pretty,
+  date,
+  size,
+  refresh,
+  check,
+  lock,
+  type Page,
+} from './store'
+
+const nav = [
+  ['overview', '备份概览', LayoutDashboard],
+  ['snapshots', '快照浏览', Layers],
+  ['history', '活动记录', Activity],
+  ['settings', '设置', Settings2],
+] as const
+const themes = [
+  ['light', '浅色', Sun],
+  ['dark', '深色', Moon],
+  ['system', '跟随系统', Monitor],
+] as const
+const dialogs = ref<InstanceType<typeof Dialogs>>()
+const content = ref<HTMLElement>()
+const snapshotKey = ref(0)
+watch([page, root], () => content.value?.scrollTo(0, 0))
+onMounted(init)
+function navigate(to: Page) {
+  page.value = to
+  if (to === 'snapshots') snapshotKey.value++
+}
+function start() {
+  if (!sources.value.selected.length) {
+    notify('请先勾选要备份的文件夹')
+    return
+  }
+  dialog.value = 'backup'
+}
+function forget(path: string) {
+  prefs.value.recent = prefs.value.recent.filter((p) => p !== path)
+  delete prefs.value.folders[path]
+  notify('已从列表移除，磁盘上的文件保持不变')
+}
+</script>
+
+<template>
+  <div class="shell" :inert="!!job">
+    <aside data-tauri-drag-region>
+      <div class="brand" data-tauri-drag-region>
+        <img src="./mark.svg" alt="" draggable="false" />Restic Browser
+      </div>
+      <nav>
+        <button
+          v-for="[id, name, icon] in nav.slice(0, 3)"
+          :key="id"
+          :class="{ active: page === id }"
+          @click="navigate(id)"
+        >
+          <component :is="icon" />{{ name }}
+          <span v-if="id === 'snapshots' && root" class="count right">{{ snapshots.length }}</span>
+        </button>
+      </nav>
+      <div v-if="info.version" class="repo-list">
+        <div class="eyebrow">
+          本地仓库
+          <button
+            v-if="prefs.recent.length"
+            class="icon-button right"
+            title="新建仓库"
+            @click="dialogs?.open(true)"
+          >
+            <Plus />
+          </button>
+        </div>
+        <button
+          v-for="path in prefs.recent"
+          :key="path"
+          class="repo"
+          :class="{ unlocked: path === root }"
+          :title="path"
+          @click="path === root ? navigate('overview') : dialogs?.open(false, path)"
+        >
+          <HardDrive /><span>{{ basename(path) }}</span
+          ><span class="dot right" v-if="path === root" /><LockKeyhole v-else class="right" />
+        </button>
+        <button class="repo add" @click="dialogs?.open(false)"><Plus />打开仓库</button>
+      </div>
+      <div class="side-bottom">
+        <button v-if="root" class="repo" @click="lock"><LockKeyhole />锁定仓库</button>
+        <button class="repo" :class="{ active: page === 'settings' }" @click="navigate('settings')">
+          <Settings2 />设置
+        </button>
+        <div class="version">
+          <span class="dot" v-if="info.version" />Restic
+          {{ info.version || (detecting ? '检测中…' : '未检测到') }}
+        </div>
+      </div>
+    </aside>
+    <main>
+      <header data-tauri-drag-region>
+        <h1 data-tauri-drag-region>{{ nav.find((item) => item[0] === page)?.[1] }}</h1>
+        <button
+          v-if="root && page !== 'history' && page !== 'settings'"
+          class="icon-button right"
+          title="刷新快照"
+          @click="refresh"
+        >
+          <RefreshCw />
+        </button>
+        <div
+          class="themes"
+          :class="{ right: !root || page === 'history' || page === 'settings' }"
+          role="group"
+          aria-label="外观"
+        >
+          <button
+            v-for="[id, name, icon] in themes"
+            :key="id"
+            :title="name"
+            :aria-label="name"
+            :aria-pressed="prefs.theme === id"
+            @click="prefs.theme = id"
+          >
+            <component :is="icon" />
+          </button>
+        </div>
+      </header>
+      <div class="scroll" ref="content">
+        <div class="content">
+          <template v-if="!info.version && page !== 'history'">
+            <section class="hero">
+              <Landscape />
+              <div class="intro install" aria-live="polite">
+                <div class="badge"><ShieldCheck />本地加密备份</div>
+                <h2>{{ detecting ? '正在检测 Restic…' : '请先安装 Restic' }}</h2>
+                <p>使用 Homebrew 时，在终端运行以下命令。</p>
+                <div class="buttons">
+                  <code>brew install restic</code>
+                  <button class="button primary" :disabled="detecting" @click="detectRestic(true)">
+                    <RefreshCw :class="{ spin: detecting }" />重新检测
+                  </button>
+                </div>
+              </div>
+            </section>
+          </template>
+          <template v-if="page === 'overview' && info.version">
+            <section class="hero">
+              <Landscape />
+              <div class="intro">
+                <div class="badge"><ShieldCheck />{{ root ? '仓库已解锁' : '本地加密备份' }}</div>
+                <h2 :title="root">{{ root ? basename(root) : '从第一个仓库开始' }}</h2>
+                <p :title="root">
+                  {{ root ? pretty(root) : '将文件备份到本机或外接硬盘，随时从快照恢复。' }}
+                </p>
+                <div class="buttons" v-if="!root">
+                  <button class="button primary" @click="dialogs?.open(true)"><Plus />新建仓库</button>
+                  <button class="button" @click="dialogs?.open(false)">
+                    <FolderOpen />打开已有仓库
+                  </button>
+                </div>
+                <div class="buttons" v-else>
+                  <button class="button primary" @click="start"><ArrowUpFromLine />立即备份</button>
+                  <button class="button" @click="check"><ShieldCheck />检查仓库</button>
+                </div>
+              </div>
+            </section>
+            <button class="card stats" v-if="root" @click="navigate('snapshots')">
+              <span
+                ><small><Clock3 />最近备份</small
+                ><b>{{ snapshots.length ? date(snapshots[0].time) : '尚未备份' }}</b></span
+              >
+              <span
+                ><small><Layers />快照总数</small><b>{{ snapshots.length }}</b></span
+              >
+              <span
+                ><small><Files />最近文件数</small
+                ><b>{{ snapshots[0]?.summary?.total_files_processed?.toLocaleString() ?? '—' }}</b></span
+              >
+              <span
+                ><small><Database />最近备份大小</small
+                ><b>{{ size(snapshots[0]?.summary?.total_bytes_processed) }}</b></span
+              >
+              <ChevronRight />
+            </button>
+          </template>
+          <Sources v-if="page === 'overview'" />
+          <template v-else-if="page === 'snapshots' && info.version">
+            <Snapshots v-if="root" :key="root + snapshotKey" />
+            <div v-else class="empty card">
+              <FolderLock />
+              <h2>打开仓库以浏览快照</h2>
+              <p>解锁本地仓库后，可以查看历史版本并恢复文件。</p>
+              <button class="button primary" @click="dialogs?.open(false)">
+                <FolderOpen />打开仓库
+              </button>
+            </div>
+          </template>
+          <template v-else-if="page === 'history'">
+            <div class="empty card" v-if="!prefs.history.length">
+              <Activity />
+              <h2>暂无活动</h2>
+              <p>备份、恢复和仓库检查的结果会显示在这里。</p>
+            </div>
+            <div class="card" v-else>
+              <div class="row history" v-for="item in prefs.history" :key="item.time">
+                <CircleCheck v-if="item.success" class="accent" /><CircleAlert v-else class="danger" />
+                <div class="grow">
+                  <strong :title="item.repo">{{ item.label }} · {{ basename(item.repo) }}</strong>
+                  <p>{{ item.detail }}</p>
+                </div>
+                <small>{{ date(item.time) }}</small>
+              </div>
+            </div>
+          </template>
+          <template v-else-if="page === 'settings'">
+            <section>
+              <div class="section-head"><h2>外观</h2></div>
+              <div class="card">
+                <button
+                  class="row option"
+                  v-for="[id, name, icon] in themes"
+                  :key="id"
+                  @click="prefs.theme = id"
+                >
+                  <component :is="icon" />{{ name
+                  }}<Check v-if="prefs.theme === id" class="right accent" />
+                </button>
+              </div>
+            </section>
+            <section v-if="info.version">
+              <div class="section-head">
+                <h2>本地仓库</h2>
+                <button class="button right" @click="dialogs?.open(true)"><Plus />新建仓库</button>
+              </div>
+              <div class="card">
+                <div class="row" v-for="path in prefs.recent" :key="path">
+                  <HardDrive />
+                  <div class="grow">
+                    <strong>{{ basename(path) }}</strong
+                    ><small :title="path">{{ pretty(path) }}</small>
+                  </div>
+                  <button v-if="root === path" class="text" @click="lock">锁定仓库</button>
+                  <button v-else class="text" @click="forget(path)"><X />从列表移除</button>
+                </div>
+                <button class="row option accent" @click="dialogs?.open(false)">
+                  <FolderOpen />打开已有仓库
+                </button>
+              </div>
+            </section>
+            <div class="card row">
+              <Archive />
+              <div class="grow">
+                <strong>Restic Browser 0.1.0</strong
+                ><small
+                  >{{ info.version ? '系统 Restic ' + info.version : '未检测到 Restic' }} ·
+                  密码仅在解锁期间保留</small
+                >
+              </div>
+            </div>
+          </template>
+        </div>
+      </div>
+    </main>
+  </div>
+  <Dialogs ref="dialogs" />
+  <Transition
+    ><div v-if="notice" class="toast" role="status">{{ notice }}</div></Transition
+  >
+</template>
