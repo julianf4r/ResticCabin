@@ -6,3 +6,6 @@ src-tauri/target
 src-tauri/gen
 *.app
 release/
+
+# Local Cargo build directory overrides
+/.cargo/config.toml
