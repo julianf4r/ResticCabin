@@ -39,7 +39,9 @@ import {
   page,
   info,
   prefs,
-  saveExclusions,
+  repositories,
+  current,
+  activityName,
   root,
   dialog,
   job,
@@ -49,7 +51,6 @@ import {
   notice,
   notify,
   repositoryName,
-  setRepositoryName,
   pretty,
   date,
   size,
@@ -86,11 +87,8 @@ function start() {
   }
   dialog.value = 'backup'
 }
-function forget(path: string) {
-  prefs.value.recent = prefs.value.recent.filter((p) => p !== path)
-  delete prefs.value.folders[path]
-  saveExclusions(path)
-  setRepositoryName(path, '')
+function forget(id: string) {
+  repositories.value = repositories.value.filter((repo) => repo.id !== id)
   notify('已从列表移除，磁盘上的文件保持不变')
 }
 </script>
@@ -116,7 +114,7 @@ function forget(path: string) {
         <div class="eyebrow">
           本地仓库
           <button
-            v-if="prefs.recent.length"
+            v-if="repositories.length"
             class="icon-button right"
             title="新建仓库"
             @click="dialogs?.open(true)"
@@ -125,15 +123,15 @@ function forget(path: string) {
           </button>
         </div>
         <button
-          v-for="path in prefs.recent"
-          :key="path"
+          v-for="repo in repositories"
+          :key="repo.id"
           class="repo"
-          :class="{ unlocked: path === root }"
-          :title="path"
-          @click="path === root ? navigate('overview') : dialogs?.open(false, path)"
+          :class="{ unlocked: repo.id === current?.id }"
+          :title="repo.path"
+          @click="repo.id === current?.id ? navigate('overview') : dialogs?.open(false, repo)"
         >
-          <HardDrive /><span>{{ repositoryName(path) }}</span
-          ><span class="dot right" v-if="path === root" /><LockKeyhole v-else class="right" />
+          <HardDrive /><span>{{ repositoryName(repo) }}</span
+          ><span class="dot right" v-if="repo.id === current?.id" /><LockKeyhole v-else class="right" />
         </button>
         <button class="repo add" @click="dialogs?.open(false)"><Plus />打开仓库</button>
       </ScrollArea>
@@ -202,13 +200,13 @@ function forget(path: string) {
               <Landscape />
               <div class="intro">
                 <div class="badge"><ShieldCheck />{{ root ? '仓库已解锁' : '本地加密备份' }}</div>
-                <div v-if="root" class="repo-heading">
-                  <h2 :title="repositoryName(root)">{{ repositoryName(root) }}</h2>
+                <div v-if="current" class="repo-heading">
+                  <h2 :title="repositoryName(current)">{{ repositoryName(current) }}</h2>
                   <button
                     class="icon-button"
                     title="重命名仓库"
                     aria-label="重命名仓库"
-                    @click="dialogs?.rename(root)"
+                    @click="dialogs?.rename(current)"
                   >
                     <Pencil />
                   </button>
@@ -250,7 +248,11 @@ function forget(path: string) {
           </template>
           <Sources v-if="page === 'overview'" />
           <template v-else-if="page === 'snapshots' && info.version">
-            <Snapshots v-if="root" :key="root + snapshotKey" @navigate="content?.scrollTo(0, 0)" />
+            <Snapshots
+              v-if="current"
+              :key="current.id + snapshotKey"
+              @navigate="content?.scrollTo(0, 0)"
+            />
             <div v-else class="empty card">
               <FolderLock />
               <h2>打开仓库以浏览快照</h2>
@@ -274,7 +276,7 @@ function forget(path: string) {
               <div class="row history" v-for="item in prefs.history" :key="item.time">
                 <CircleCheck v-if="item.success" class="accent" /><CircleAlert v-else class="danger" />
                 <div class="grow">
-                  <strong :title="item.repo">{{ item.label }} · {{ repositoryName(item.repo) }}</strong>
+                  <strong :title="item.repo">{{ item.label }} · {{ activityName(item) }}</strong>
                   <p>{{ item.detail }}</p>
                 </div>
                 <small>{{ date(item.time) }}</small>
@@ -288,21 +290,21 @@ function forget(path: string) {
                 <button class="button right" @click="dialogs?.open(true)"><Plus />新建仓库</button>
               </div>
               <div class="card">
-                <div class="row" v-for="path in prefs.recent" :key="path">
+                <div class="row" v-for="repo in repositories" :key="repo.id">
                   <HardDrive />
                   <div class="grow">
-                    <strong :title="repositoryName(path)">{{ repositoryName(path) }}</strong
-                    ><small :title="path">{{ pretty(path) }}</small>
+                    <strong :title="repositoryName(repo)">{{ repositoryName(repo) }}</strong
+                    ><small :title="repo.id">{{ repo.id.slice(0, 12) }} · {{ pretty(repo.path) }}</small>
                   </div>
                   <button
                     class="text"
-                    :aria-label="'重命名仓库 ' + repositoryName(path)"
-                    @click="dialogs?.rename(path)"
+                    :aria-label="'重命名仓库 ' + repositoryName(repo)"
+                    @click="dialogs?.rename(repo)"
                   >
                     <Pencil />重命名
                   </button>
-                  <button v-if="root === path" class="text" @click="lock">锁定仓库</button>
-                  <button v-else class="text" @click="forget(path)"><X />从列表移除</button>
+                  <button v-if="repo.id === current?.id" class="text" @click="lock">锁定仓库</button>
+                  <button v-else class="text" @click="forget(repo.id)"><X />从列表移除</button>
                 </div>
                 <button class="row option accent" @click="dialogs?.open(false)">
                   <FolderOpen />打开已有仓库

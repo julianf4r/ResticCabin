@@ -19,6 +19,8 @@ enum Action {
         root: PathBuf,
         password: String,
         create: bool,
+        expected: Option<String>,
+        known: Vec<(PathBuf, String)>,
     },
     Lock,
     Snapshots,
@@ -51,19 +53,20 @@ async fn execute(app: tauri::AppHandle, action: Action, progress: Channel<Value>
                 root,
                 password,
                 create,
+                expected,
+                known,
             } => {
                 let (binary, _) =
                     engine::detect().ok_or("未检测到 Restic，请先安装后重新检测。")?;
-                let vault = Vault::new(&root, password, binary)?;
-                let snapshots = if create {
-                    vault.init()?;
-                    json!([])
-                } else {
-                    vault.snapshots()?
-                };
-                let data = json!({"root":vault.root,"snapshots":snapshots});
-                *session = Some(vault);
-                Ok(data)
+                Vault::connect(
+                    &mut session,
+                    &root,
+                    password,
+                    binary,
+                    create,
+                    expected,
+                    known,
+                )
             }
             Action::Lock => {
                 *session = None;
@@ -71,7 +74,7 @@ async fn execute(app: tauri::AppHandle, action: Action, progress: Channel<Value>
             }
             other => {
                 let vault = session.as_ref().ok_or("请先打开仓库。")?;
-                match other {
+                let result = match other {
                     Action::Snapshots => vault.snapshots(),
                     Action::Backup { paths, exclusions } => {
                         vault.backup(&paths, &exclusions, &report)
@@ -82,6 +85,13 @@ async fn execute(app: tauri::AppHandle, action: Action, progress: Channel<Value>
                     }
                     Action::Check => vault.check(&report),
                     _ => unreachable!(),
+                };
+                match result {
+                    Err(message) if vault.invalidated() => {
+                        *session = None;
+                        Ok(json!({"identityError":message}))
+                    }
+                    result => result,
                 }
             }
         }

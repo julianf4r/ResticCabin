@@ -20,6 +20,10 @@ import {
   prefs,
   stopping,
   root,
+  current,
+  mismatch,
+  repositories,
+  type Repository,
   basename,
   repositoryName,
   setRepositoryName,
@@ -40,6 +44,10 @@ import {
 
 const modal = ref<HTMLDialogElement>()
 const folder = ref('')
+const selected = ref<Repository>()
+const folderName = computed(() =>
+  selected.value ? repositoryName(selected.value) : basename(folder.value),
+)
 const name = ref('')
 const nameInput = ref<HTMLInputElement>()
 const password = ref('')
@@ -85,20 +93,24 @@ watch(dialog, () => {
   confirmation.value = ''
   visible.value = false
   if (!dialog.value) {
+    selected.value = undefined
+    mismatch.value = undefined
     folder.value = ''
     name.value = ''
   }
 })
-function open(create: boolean, rootPath = '') {
+function open(create: boolean, repo?: Repository) {
   error.value = ''
-  folder.value = rootPath
+  selected.value = repo
+  folder.value = repo?.path ?? ''
   dialog.value = create ? 'create' : 'open'
-  if (rootPath) nextTick(() => modal.value?.querySelector<HTMLInputElement>('input')?.focus())
+  if (repo) nextTick(() => modal.value?.querySelector<HTMLInputElement>('input')?.focus())
 }
-function rename(path: string) {
+function rename(repo: Repository) {
   error.value = ''
-  folder.value = path
-  name.value = repositoryName(path)
+  selected.value = repo
+  folder.value = repo.path
+  name.value = repositoryName(repo)
   dialog.value = 'rename'
   nextTick(() => {
     nameInput.value?.focus()
@@ -120,12 +132,18 @@ async function choose() {
         : '选择恢复位置',
   )
   if (!path) return
-  if (connecting.value) folder.value = path
-  else restoring.value.parent = path
+  if (connecting.value) {
+    if (folder.value !== path) selected.value = repositories.value.find((repo) => repo.path === path)
+    folder.value = path
+  } else restoring.value.parent = path
   error.value = ''
 }
+function confirmIdentity() {
+  if (!mismatch.value || job.value) return
+  connect(mismatch.value.root, password.value, '', mismatch.value.id)
+}
 function submit() {
-  if (job.value) return
+  if (job.value || mismatch.value) return
   if (connecting.value) {
     if (!folder.value) return choose()
     if (!password.value.trim()) {
@@ -136,14 +154,10 @@ function submit() {
       error.value = '两次输入的密码不一致。'
       return
     }
-    connect(folder.value, password.value, name.value)
-  } else if (dialog.value === 'rename') {
-    try {
-      setRepositoryName(folder.value, name.value)
-      dismiss()
-    } catch {
-      error.value = '无法在本机保存仓库名称，请检查可用空间后重试。'
-    }
+    connect(folder.value, password.value, name.value, selected.value?.id)
+  } else if (dialog.value === 'rename' && selected.value) {
+    setRepositoryName(selected.value, name.value)
+    dismiss()
   } else if (dialog.value === 'backup') backup()
   else if (dialog.value === 'restore') {
     if (!restoring.value.parent) return choose()
@@ -181,7 +195,9 @@ function submit() {
       <ExclusionEditor v-else-if="dialog === 'exclusions'" @close="dismiss" />
       <form v-else @submit.prevent="submit">
         <div class="dialog-title">
-          <h2 id="modal-title">{{ dialog ? titles[dialog] : '操作未完成' }}</h2>
+          <h2 id="modal-title">
+            {{ mismatch ? '仓库身份已变化' : dialog ? titles[dialog] : '操作未完成' }}
+          </h2>
           <button
             type="button"
             class="right icon-button"
@@ -193,11 +209,26 @@ function submit() {
           </button>
         </div>
         <fieldset :disabled="!!job">
-          <div v-if="connecting" class="field">
+          <template v-if="mismatch">
+            <p class="hint" role="alert">
+              <CircleAlert />此位置的仓库 ID 与记录不符。请确认连接的是预期的磁盘。
+            </p>
+            <p class="repo-location">
+              <FolderOpen /><span>{{ mismatch.root }}</span>
+            </p>
+            <ScrollArea class="path-box identity-ids">
+              <div class="muted">原仓库 ID</div>
+              <code>{{ mismatch.expected }}</code>
+              <div class="muted">当前仓库 ID</div>
+              <code>{{ mismatch.id }}</code>
+            </ScrollArea>
+            <p class="hint">
+              继续打开将使用当前仓库自己的设置。原仓库的名称、备份来源和排除规则会保留。
+            </p>
+          </template>
+          <div v-else-if="connecting" class="field">
             {{ creating ? '仓库位置 · 请选择空文件夹' : '仓库位置' }}
-            <strong v-if="!creating && folder" :title="repositoryName(folder)">{{
-              repositoryName(folder)
-            }}</strong>
+            <strong v-if="!creating && folder" :title="folderName">{{ folderName }}</strong>
             <button type="button" class="picker" @click="choose">
               <FolderOpen /><span :title="folder">{{ folder || '选择本机或外接硬盘上的文件夹' }}</span>
             </button>
@@ -221,7 +252,7 @@ function submit() {
             </p>
             <p class="hint">名称仅在本机显示。留空可恢复为文件夹名。</p>
           </template>
-          <template v-else-if="connecting">
+          <template v-else-if="connecting && !mismatch">
             <label class="field"
               >仓库密码
               <span class="input"
@@ -259,7 +290,7 @@ function submit() {
               }}
             </p>
           </template>
-          <template v-else-if="dialog === 'backup'">
+          <template v-else-if="dialog === 'backup' && current">
             <p>将以下 {{ sources.selected.length }} 个文件夹备份为新快照</p>
             <ScrollArea class="path-box">
               <div v-for="p in sources.selected" :key="p">{{ pretty(p) }}</div>
@@ -276,7 +307,7 @@ function submit() {
               </div>
             </template>
             <p>
-              <span>保存到 {{ repositoryName(root) }}</span
+              <span>保存到 {{ repositoryName(current) }}</span
               ><br /><span class="muted">{{ pretty(root) }}</span>
             </p>
           </template>
@@ -318,8 +349,11 @@ function submit() {
             <button v-if="dialog && dialog !== 'done'" type="button" class="button" @click="dismiss">
               取消
             </button>
+            <button v-if="mismatch" type="button" class="button primary" @click="confirmIdentity">
+              <LoaderCircle v-if="job" class="spin" />打开当前仓库
+            </button>
             <button
-              v-if="dialog === 'clearHistory'"
+              v-else-if="dialog === 'clearHistory'"
               type="button"
               class="button destructive"
               @click="clearHistory"

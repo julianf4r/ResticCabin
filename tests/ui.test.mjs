@@ -34,14 +34,20 @@ test('desktop workflow from local build', async () => {
     await page.addInitScript((levels) => {
       const windows = location.search === '?windows'
       const home = windows ? 'C:\\Users\\test' : '/Users/test'
+      window.diskId = 'b'.repeat(64)
+      window.mount = '/Volumes/Backup/Archive'
       if (windows) {
-        localStorage.preferences = JSON.stringify({
-          theme: 'system',
-          recent: ['D:\\Backups\\Archive'],
-          folders: {},
-          history: [],
-        })
+        localStorage.repositories = JSON.stringify([
+          {
+            id: window.diskId,
+            path: 'D:\\Backups\\Archive',
+            name: '',
+            sources: { extra: [], selected: [] },
+            exclusions: { hidden: false, rules: [] },
+          },
+        ])
       }
+      let unlocked
       let backups = []
       let checks = 0
       let restoreCount = 0
@@ -63,11 +69,23 @@ test('desktop workflow from local build', async () => {
           if (cmd === 'folders' && title === '选择恢复位置')
             return [restoreCount++ === 0 ? '/Existing' : '/Recovered']
           if (cmd === 'folders')
-            return multiple
-              ? ['/Volumes/Work/Projects', '/Volumes/Work/Photos']
-              : ['/Volumes/Backup/Archive']
+            return multiple ? ['/Volumes/Work/Projects', '/Volumes/Work/Photos'] : [window.mount]
           if (cmd !== 'execute') return
-          if (action.type === 'open') return { root: action.root, snapshots: backups }
+          if (action.type === 'open') {
+            const expected = action.expected ?? action.known.find(([path]) => path === action.root)?.[1]
+            const id = window.diskId
+            if (!action.create && expected && expected !== id) return { root: action.root, expected, id }
+            unlocked = id
+            return { root: action.root, id, snapshots: id === 'b'.repeat(64) ? backups : [] }
+          }
+          if (action.type === 'lock') {
+            unlocked = undefined
+            return
+          }
+          if (unlocked !== window.diskId) {
+            unlocked = undefined
+            return { identityError: '仓库 ID 已变化，操作已停止，仓库已锁定。' }
+          }
           if (action.type === 'backup') {
             window.backupExclusions = action.exclusions
             const summary = {
@@ -116,7 +134,15 @@ test('desktop workflow from local build', async () => {
     await page.getByRole('button', { name: '重新检测' }).click()
     await page.getByRole('button', { name: '重新检测' }).click()
     await page.locator('.repo-list').getByText('Archive', { exact: true }).waitFor()
-    await page.evaluate(() => localStorage.removeItem('preferences'))
+    await page.evaluate(() => {
+      localStorage.removeItem('repositories')
+      localStorage.preferences = JSON.stringify({
+        recent: [window.mount],
+        folders: { [window.mount]: { selected: ['old'], extra: ['old'] } },
+      })
+      localStorage.repositoryNames = JSON.stringify({ [window.mount]: '旧仓库' })
+      localStorage.backupExclusions = JSON.stringify({ [window.mount]: { hidden: true, rules: [] } })
+    })
     await page.goto('https://app.localhost/')
     const click = (name) => page.getByRole('button', { name, exact: true }).first().click()
     const shot = async (name) => {
@@ -141,6 +167,7 @@ test('desktop workflow from local build', async () => {
     await click('重新检测')
     await page.getByText('从第一个仓库开始').waitFor()
     await page.locator('.toast').waitFor({ state: 'hidden', timeout: 6000 })
+    assert.equal(await page.locator('.repo-list').getByText('旧仓库').count(), 0)
     await shot('light')
     await page.emulateMedia({ colorScheme: 'dark' })
     await page.locator('html[data-scheme=dark]').waitFor()
@@ -368,7 +395,12 @@ test('desktop workflow from local build', async () => {
     const preferences = () => page.evaluate(() => JSON.parse(localStorage.preferences))
     await page.getByText('新建仓库 · 项目与文档', { exact: true }).waitFor()
     const beforeClear = await preferences()
-    assert.deepEqual(beforeClear.recent, [repoPath])
+    const repositories = () => page.evaluate(() => JSON.parse(localStorage.repositories))
+    assert.deepEqual(
+      (await repositories()).map((repo) => repo.path),
+      [repoPath],
+    )
+    assert.ok(beforeClear.history.every((item) => item.repoId === 'b'.repeat(64)))
     assert.ok(beforeClear.history.every((item) => item.repo === repoPath))
     assert.equal(beforeClear.history.length, 7)
     await click('清空日志')
@@ -395,13 +427,84 @@ test('desktop workflow from local build', async () => {
     await repoName.fill('外接硬盘 · 工作')
     await click('保存名称')
     await page.locator('.repo-list').getByText('外接硬盘 · 工作', { exact: true }).waitFor()
+    const unlock = async () => {
+      await page.getByPlaceholder('输入密码以解锁').fill('test-secret')
+      await click('解锁仓库')
+    }
+    const openWork = async () => {
+      await page.locator('.repo-list').getByText('外接硬盘 · 工作', { exact: true }).click()
+      await unlock()
+    }
+    const original = (await repositories())[0]
+    await page.evaluate(() => (window.diskId = 'c'.repeat(64)))
+    await openWork()
+    await page.getByText('仓库身份已变化').waitFor()
+    await shot('identity')
+    await page.keyboard.press('Enter')
+    await click('取消')
+    assert.deepEqual(await repositories(), [original])
+    assert.equal(await page.locator('.repo-list .unlocked').count(), 0)
+    await click('打开已有仓库')
+    await click('选择本机或外接硬盘上的文件夹')
+    await unlock()
+    await page.getByText('仓库身份已变化').waitFor()
+    await page.evaluate(() => (window.diskId = 'd'.repeat(64)))
+    await click('打开当前仓库')
+    await page.getByText('d'.repeat(64)).waitFor()
+    assert.deepEqual(await repositories(), [original])
+    await click('打开当前仓库')
+    await page.locator('.repo-heading').getByText('Archive').waitFor()
+    const [other, kept] = await repositories()
+    assert.deepEqual(kept, original)
+    assert.equal(other.id, 'd'.repeat(64))
+    assert.deepEqual(other.sources.selected, [])
+    assert.deepEqual(other.exclusions, { hidden: false, rules: [] })
+    await openWork()
+    await click('取消')
+    assert.equal(await page.locator('.repo-heading h2').innerText(), 'Archive')
+    await page.evaluate(() => (window.diskId = 'b'.repeat(64)))
+    await openWork()
+    await page.getByText('已选 1 项').waitFor()
+    assert.deepEqual((await repositories())[0], original)
+    await click('立即备份')
+    await page.evaluate(() => (window.diskId = 'd'.repeat(64)))
+    await click('开始备份')
+    await page
+      .getByRole('alert')
+      .getByText(/仓库 ID 已变化/)
+      .waitFor()
+    await click('完成')
+    assert.equal(await page.locator('.repo-list .unlocked').count(), 0)
+    assert.equal(await page.locator('.source').count(), 0)
+    assert.equal((await preferences()).history[0].repoId, original.id)
+    await click('活动记录')
+    await click('清空日志')
+    await click('确认清空')
+    await page.evaluate(() => {
+      window.diskId = 'b'.repeat(64)
+      window.mount = '/Volumes/Moved/Archive'
+    })
+    await click('打开仓库')
+    await click('选择本机或外接硬盘上的文件夹')
+    await unlock()
+    await page.getByText('已选 1 项').waitFor()
+    assert.deepEqual(await repositories(), [{ ...original, path: '/Volumes/Moved/Archive' }, other])
+    await click('锁定仓库')
     // Verify nested scrolling stays local when many repositories and backup sources are present.
     await page.evaluate(() => {
-      const prefs = JSON.parse(localStorage.preferences)
+      const repos = JSON.parse(localStorage.repositories)
       const folders = Array.from({ length: 30 }, (_, i) => '/Volumes/Work/Project-' + i)
-      prefs.folders[prefs.recent[0]] = { selected: folders, extra: folders }
-      prefs.recent.push(...folders.map((_, i) => '/Volumes/Backup/Archive-' + i))
-      localStorage.preferences = JSON.stringify(prefs)
+      repos[0].sources = { selected: folders, extra: folders }
+      repos.push(
+        ...folders.map((_, i) => ({
+          id: (i + 1).toString(16).padStart(64, '0'),
+          path: '/Volumes/Backup/Archive-' + i,
+          name: '',
+          sources: { extra: [], selected: [] },
+          exclusions: { hidden: false, rules: [] },
+        })),
+      )
+      localStorage.repositories = JSON.stringify(repos)
     })
     await page.reload()
     await click('活动记录')
@@ -420,7 +523,7 @@ test('desktop workflow from local build', async () => {
     await repoName.fill('  ')
     await click('保存名称')
     assert.equal(await page.locator('.repo-heading h2').innerText(), 'Archive')
-    assert.equal(await page.evaluate(() => localStorage.repositoryNames), '{}')
+    assert.equal((await repositories())[0].name, '')
     await click('深色')
     await click('排除规则')
     await shot('exclusions-dark')

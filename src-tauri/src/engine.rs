@@ -1,8 +1,9 @@
 use crate::exclusions::{self, Exclusions};
 use serde_json::{json, Value};
 use std::{
+    cell::Cell,
     fs,
-    io::{BufRead, BufReader, Read, Write},
+    io::{BufReader, Read, Write},
     path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::{
@@ -64,6 +65,8 @@ pub fn interrupt() -> Result<()> {
 
 pub struct Vault {
     pub root: PathBuf,
+    id: String,
+    invalidated: Cell<bool>,
     password: Zeroizing<String>,
     binary: PathBuf,
 }
@@ -178,8 +181,20 @@ fn failure(code: Option<i32>, stderr: String) -> String {
     }
 }
 
+fn valid_id(id: &str) -> bool {
+    id.len() == 64 && id.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+fn repository_id(data: &Value) -> Result<String> {
+    data["id"]
+        .as_str()
+        .filter(|id| valid_id(id))
+        .map(str::to_ascii_lowercase)
+        .ok_or_else(|| "无法读取有效的仓库 ID。".into())
+}
+
 pub fn snapshot_id(id: &str) -> Result<&str> {
-    if id.len() == 64 && id.bytes().all(|b| b.is_ascii_hexdigit()) {
+    if valid_id(id) {
         Ok(id)
     } else {
         Err("快照编号无效。".into())
@@ -226,13 +241,15 @@ fn create_snapshot_directory(parent: &Path, id: &str) -> Result<PathBuf> {
 }
 
 impl Vault {
-    pub fn new(root: &Path, password: String, binary: PathBuf) -> Result<Self> {
+    fn new(root: &Path, password: String, binary: PathBuf) -> Result<Self> {
         let password = Zeroizing::new(password);
         if password.trim().is_empty() || password.contains(['\r', '\n', '\0']) {
             return Err("请输入有效的单行密码。".into());
         }
         Ok(Self {
             root: directory(root)?,
+            id: String::new(),
+            invalidated: Cell::new(false),
             binary,
             password,
         })
@@ -277,17 +294,13 @@ impl Vault {
         let mut summary = Value::Null;
         let mut nodes = Vec::new();
         let mut malformed = false;
-        for line in BufReader::new(child.stdout.take().unwrap()).lines() {
-            let Ok(line) = line else {
+        // cat config can span several lines. Other commands stream JSON objects.
+        let mut stdout = BufReader::new(child.stdout.take().unwrap());
+        for item in serde_json::Deserializer::from_reader(&mut stdout).into_iter::<Value>() {
+            let Ok(data) = item else {
                 malformed = true;
+                let _ = std::io::copy(&mut stdout, &mut std::io::sink());
                 break;
-            };
-            if line.is_empty() {
-                continue;
-            }
-            let Ok(data) = serde_json::from_str::<Value>(&line) else {
-                malformed = true;
-                continue;
             };
             match data["message_type"].as_str() {
                 Some("status") => progress(data),
@@ -295,7 +308,7 @@ impl Vault {
                     nodes.push(data)
                 }
                 Some("summary" | "initialized") => summary = data,
-                _ if data.is_array() => summary = data,
+                _ if data.is_array() || args == ["cat", "config"] => summary = data,
                 _ => {}
             }
         }
@@ -318,18 +331,84 @@ impl Vault {
         }
     }
 
-    pub fn init(&self) -> Result<()> {
+    fn open(root: &Path, password: String, binary: PathBuf, create: bool) -> Result<Self> {
+        let mut vault = Self::new(root, password, binary)?;
+        vault.id = if create {
+            vault.init()?
+        } else {
+            vault.read_id()?
+        };
+        Ok(vault)
+    }
+
+    pub fn connect(
+        session: &mut Option<Self>,
+        root: &Path,
+        password: String,
+        binary: PathBuf,
+        create: bool,
+        expected: Option<String>,
+        known: Vec<(PathBuf, String)>,
+    ) -> Result<Value> {
+        let vault = Self::open(root, password, binary, create)?;
+        let snapshots = if create {
+            json!([])
+        } else {
+            // A sidebar selection pins a specific ID, even if several disks share a path.
+            let expected = expected.or_else(|| {
+                known
+                    .into_iter()
+                    .find(|(path, _)| *path == vault.root || path == root)
+                    .map(|(_, id)| id)
+            });
+            if let Some(expected) = expected.filter(|id| id != &vault.id) {
+                return Ok(json!({"expected":expected,"id":vault.id,"root":vault.root}));
+            }
+            // open has just read the ID. Don't decrypt the config again here.
+            vault.read_snapshots()?
+        };
+        let data = json!({"id":vault.id,"root":vault.root,"snapshots":snapshots});
+        *session = Some(vault);
+        Ok(data)
+    }
+
+    pub fn invalidated(&self) -> bool {
+        self.invalidated.get()
+    }
+
+    fn read_id(&self) -> Result<String> {
+        repository_id(&self.run(&["cat", "config"], &|_| {})?)
+    }
+
+    fn verify_identity(&self) -> Result<()> {
+        if self.invalidated.get() {
+            return Err("请重新打开仓库。".into());
+        }
+        let message = match self.read_id() {
+            Ok(id) if id == self.id => return Ok(()),
+            Ok(_) => "仓库 ID 已变化，操作已停止，仓库已锁定。请检查磁盘并重新打开仓库。".into(),
+            Err(e) => format!("无法核对仓库 ID，仓库已锁定。请检查磁盘并重新打开仓库。\n{e}"),
+        };
+        self.invalidated.set(true);
+        Err(message)
+    }
+
+    fn init(&self) -> Result<String> {
         let entries = fs::read_dir(&self.root).map_err(|e| e.to_string())?;
         for entry in entries {
             if entry.map_err(|e| e.to_string())?.file_name() != ".DS_Store" {
                 return Err("新仓库需要空文件夹。已有备份请使用「打开仓库」。".into());
             }
         }
-        self.run(&["init"], &|_| {})?;
-        Ok(())
+        repository_id(&self.run(&["init"], &|_| {})?)
     }
 
     pub fn snapshots(&self) -> Result<Value> {
+        self.verify_identity()?;
+        self.read_snapshots()
+    }
+
+    fn read_snapshots(&self) -> Result<Value> {
         let data = self.run(&["snapshots"], &|_| {})?;
         if !data.is_array() {
             return Err("无法读取快照列表。".into());
@@ -338,11 +417,13 @@ impl Vault {
     }
 
     pub fn check(&self, progress: &impl Fn(Value)) -> Result<Value> {
+        self.verify_identity()?;
         self.run(&["check"], progress)
     }
 
     pub fn list(&self, id: &str, path: &str) -> Result<Value> {
         validate_snapshot_path(path)?;
+        self.verify_identity()?;
         self.run(&["ls", snapshot_id(id)?, path], &|_| {})
     }
 
@@ -387,6 +468,8 @@ impl Vault {
             args.extend(["--exclude", pattern]);
         }
         args.push("--");
+        // Hidden-file scanning may take minutes. Check the disk after that scan.
+        self.verify_identity()?;
         if cancelled() {
             return Err("操作已取消。".into());
         }
@@ -410,6 +493,7 @@ impl Vault {
             return Err("请在仓库外选择恢复位置。".into());
         }
 
+        self.verify_identity()?;
         let (snapshot, destination, target, include) = if path == "/" {
             let target = create_snapshot_directory(&parent, id)?;
             (id.to_owned(), target.clone(), target, None)
@@ -491,6 +575,9 @@ mod tests {
     #[test]
     fn reject_invalid_inputs() {
         assert!(snapshot_id("latest").is_err());
+        for id in [Value::Null, json!("abcd"), json!("g".repeat(64)), json!(42)] {
+            assert!(repository_id(&json!({"id":id})).is_err());
+        }
         for path in [
             "", "relative", "/a/../b", "/./b", "//", "/a/", "/a//b", "/a\0b",
         ] {
@@ -510,6 +597,63 @@ mod tests {
         assert!(vault.backup(&[], &Exclusions::default(), &|_| {}).is_err());
         fs::write(dir.path().join("important"), b"abc").unwrap();
         assert!(vault.init().is_err());
+    }
+
+    #[test]
+    #[ignore = "requires a system restic executable"]
+    fn real_restic_replaced_repository() {
+        let binary = detect().unwrap().0;
+        let temp = tempdir().unwrap();
+        let mount = temp.path().join("disk");
+        let moved = temp.path().join("moved");
+        let source = temp.path().join("source");
+        fs::create_dir(&mount).unwrap();
+        fs::create_dir(&source).unwrap();
+        fs::write(source.join("private.txt"), "test").unwrap();
+        let open = |path: &Path, create| {
+            Vault::open(path, "same password".into(), binary.clone(), create).unwrap()
+        };
+        let original = open(&mount, true);
+        fs::rename(&mount, &moved).unwrap();
+        fs::create_dir(&mount).unwrap();
+        let replacement = open(&mount, true);
+        assert_ne!(original.id, replacement.id);
+        let result = original.backup(
+            &[source.display().to_string()],
+            &Exclusions::default(),
+            &|_| {},
+        );
+        assert!(result.unwrap_err().contains("ID 已变化"));
+        assert!(original.invalidated.get());
+        assert_eq!(replacement.snapshots().unwrap(), json!([]));
+        let reopened = open(&moved, false);
+        assert_eq!(reopened.id, original.id);
+        assert_eq!(reopened.snapshots().unwrap(), json!([]));
+        let mut session = Some(reopened);
+        let connect = |session: &mut Option<Vault>, expected| {
+            Vault::connect(
+                session,
+                &mount,
+                "same password".into(),
+                binary.clone(),
+                false,
+                expected,
+                vec![(mount.clone(), original.id.clone())],
+            )
+            .unwrap()
+        };
+        let change = connect(&mut session, None);
+        assert_eq!(change["expected"], original.id);
+        assert_eq!(change["id"], replacement.id);
+        assert!(change.get("snapshots").is_none());
+        assert_eq!(session.as_ref().unwrap().id, original.id);
+        let connected = connect(&mut session, Some(replacement.id.clone()));
+        assert_eq!(connected["snapshots"], json!([]));
+        assert_eq!(session.unwrap().id, replacement.id);
+        let reopened = open(&moved, false);
+        fs::rename(&moved, temp.path().join("removed")).unwrap();
+        assert!(reopened.snapshots().unwrap_err().contains("无法核对"));
+        assert!(reopened.invalidated.get());
     }
 
     #[test]
@@ -538,11 +682,10 @@ mod tests {
         fs::create_dir(source.join("照片 1")).unwrap();
         let empty = source.join("空目录");
         fs::create_dir(&empty).unwrap();
-        let v = Vault::new(&repo, "密码 with spaces".into(), binary.clone()).unwrap();
-        v.init().unwrap();
+        let v = Vault::open(&repo, "密码 with spaces".into(), binary.clone(), true).unwrap();
         assert_eq!(v.snapshots().unwrap(), json!([]));
-        let wrong = Vault::new(&repo, "wrong".into(), binary).unwrap();
-        assert!(wrong.snapshots().unwrap_err().contains("密码"));
+        let wrong = Vault::open(&repo, "wrong".into(), binary, false);
+        assert!(wrong.err().unwrap().contains("密码"));
         let noop = |_: Value| {};
         let backup = v
             .backup(
@@ -682,8 +825,7 @@ mod tests {
         }
         fs::write(second.join("a.log"), "ignore").unwrap();
         fs::write(second.join("file [1].txt"), "keep").unwrap();
-        let v = Vault::new(&repo, "test".into(), detect().unwrap().0).unwrap();
-        v.init().unwrap();
+        let v = Vault::open(&repo, "test".into(), detect().unwrap().0, true).unwrap();
         let noop = |_: Value| {};
         let sources = [source.display().to_string(), second.display().to_string()];
         let backup = |exclusions: &Exclusions| {

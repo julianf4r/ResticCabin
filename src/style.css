@@ -874,6 +874,17 @@ fieldset,
   line-height: 1.9;
   font-size: 13px;
 }
+.identity-ids code {
+  display: block;
+  padding: 0;
+  max-width: 32ch;
+  line-height: 1.55;
+  background: transparent;
+  word-break: break-all;
+}
+.identity-ids code + div {
+  margin-top: 8px;
+}
 .actions {
   justify-content: flex-end;
   margin-top: 6px;

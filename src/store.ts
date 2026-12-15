@@ -34,21 +34,35 @@ interface SourceList {
 interface Activity {
   time: string
   repo: string
+  repoId: string
   label: string
   detail: string
   success: boolean
 }
 interface Preferences {
   theme: Theme
-  recent: string[]
-  folders: Record<string, SourceList>
   history: Activity[]
 }
+export interface Repository {
+  id: string
+  path: string
+  name: string
+  sources: SourceList
+  exclusions: Exclusions
+}
+interface IdentityChange {
+  root: string
+  expected: string
+  id: string
+}
 
-const defaults: Preferences = { theme: 'system', recent: [], folders: {}, history: [] }
-export const prefs = ref<Preferences>(
-  JSON.parse(localStorage.getItem('preferences') || 'null') ?? defaults,
-)
+const { theme = 'system', history = [] } = JSON.parse(localStorage.getItem('preferences') || '{}')
+export const prefs = ref<Preferences>({ theme, history })
+export const repositories = ref<Repository[]>(JSON.parse(localStorage.getItem('repositories') || '[]'))
+const activeId = ref('')
+export const current = computed(() => repositories.value.find((repo) => repo.id === activeId.value))
+export const root = computed(() => current.value?.path ?? '')
+export const mismatch = ref<IdentityChange>()
 export const page = ref<Page>('overview')
 export const detecting = ref(false)
 export const info = ref<{ version: string | null; home: string; windows: boolean }>({
@@ -56,7 +70,6 @@ export const info = ref<{ version: string | null; home: string; windows: boolean
   home: '',
   windows: false,
 })
-export const root = ref('')
 export const snapshots = ref<Snapshot[]>([])
 export const job = ref('')
 export const stopping = ref(false)
@@ -77,7 +90,7 @@ export const dialog = ref<
 >('')
 export const restoring = ref({ id: '', path: '/', parent: '', target: '' })
 const draft = ref<SourceList>({ extra: [], selected: [] })
-export const sources = computed(() => (root.value ? prefs.value.folders[root.value] : draft.value))
+export const sources = computed(() => current.value?.sources ?? draft.value)
 export const paths = computed(() => [...new Set([...sources.value.extra, ...sources.value.selected])])
 interface Rule {
   kind: 'file' | 'folder' | 'pattern'
@@ -88,22 +101,14 @@ interface Exclusions {
   rules: Rule[]
 }
 
-// Keep exclusion settings separate from the list of backup sources.
-const savedExclusions = ref<Record<string, Exclusions>>(
-  JSON.parse(localStorage.getItem('backupExclusions') || '{}'),
-)
 export const exclusions = computed<Exclusions>(
-  () => savedExclusions.value[root.value] ?? { hidden: false, rules: [] },
+  () => current.value?.exclusions ?? { hidden: false, rules: [] },
 )
 export const exclusionCount = computed(
   () => exclusions.value.rules.length + Number(exclusions.value.hidden),
 )
-export function saveExclusions(repo: string, settings?: Exclusions) {
-  const next = { ...savedExclusions.value }
-  if (settings && (settings.hidden || settings.rules.length)) next[repo] = settings
-  else delete next[repo]
-  localStorage.setItem('backupExclusions', JSON.stringify(next))
-  savedExclusions.value = next
+export function saveExclusions(settings: Exclusions) {
+  if (current.value) current.value.exclusions = settings
 }
 export function insideSources(path: string, folders: string[]) {
   const separator = info.value.windows ? '\\' : '/'
@@ -119,6 +124,17 @@ export const activeExclusions = computed(() => ({
 }))
 
 const windowHandle = getCurrentWindow()
+watch(
+  repositories,
+  (value) => {
+    try {
+      localStorage.setItem('repositories', JSON.stringify(value))
+    } catch {
+      report('无法在本机保存仓库 ID 和设置，请检查可用空间后重试。')
+    }
+  },
+  { deep: true },
+)
 watch(prefs, (value) => localStorage.setItem('preferences', JSON.stringify(value)), { deep: true })
 const appearance = matchMedia('(prefers-color-scheme: dark)')
 function applyTheme() {
@@ -177,19 +193,16 @@ export function basename(path: string) {
   const separator = path.includes('\\') && !path.startsWith('/') ? /[\\/]/ : '/'
   return path.split(separator).pop() || path
 }
-const repositoryNames = ref<Record<string, string>>(
-  JSON.parse(localStorage.getItem('repositoryNames') || '{}'),
-)
-export function repositoryName(path: string) {
-  return repositoryNames.value[path] || basename(path)
+export function repositoryName(repo: Repository) {
+  return repo.name || basename(repo.path)
 }
-export function setRepositoryName(path: string, value: string) {
-  const names = { ...repositoryNames.value }
+export function activityName(item: Activity) {
+  const repo = repositories.value.find((repo) => repo.id === item.repoId)
+  return repo ? repositoryName(repo) : basename(item.repo)
+}
+export function setRepositoryName(repo: Repository, value: string) {
   const name = value.trim()
-  if (name && name !== basename(path)) names[path] = name
-  else delete names[path]
-  localStorage.setItem('repositoryNames', JSON.stringify(names))
-  repositoryNames.value = names
+  repo.name = name === basename(repo.path) ? '' : name
 }
 
 export function date(time: string) {
@@ -225,9 +238,17 @@ export function clearHistory() {
   dialog.value = ''
   notify('日志已清空')
 }
-function log(label: string, detail: string, success = true) {
+function log(label: string, detail: string, success = true, repo = current.value) {
+  if (!repo) return
   const items = prefs.value.history
-  items.unshift({ time: new Date().toISOString(), repo: root.value, label, detail, success })
+  items.unshift({
+    time: new Date().toISOString(),
+    repo: repo.path,
+    repoId: repo.id,
+    label,
+    detail,
+    success,
+  })
   items.splice(100)
 }
 export async function pick(title: string, multiple = false, files = false) {
@@ -248,13 +269,25 @@ export function removeSource(path: string) {
   sources.value.extra = sources.value.extra.filter((p) => p !== path)
   sources.value.selected = sources.value.selected.filter((p) => p !== path)
 }
+function clearSession() {
+  activeId.value = ''
+  snapshots.value = []
+  dialog.value = ''
+  page.value = 'overview'
+}
 async function run<T>(action: Record<string, unknown>) {
   const channel = new Channel<Progress>((p) => (progress.value = p))
-  return invoke<T>('execute', { action, progress: channel })
+  const result = await invoke<T | { identityError: string }>('execute', { action, progress: channel })
+  if (result && typeof result === 'object' && 'identityError' in result) {
+    clearSession()
+    throw result.identityError
+  }
+  return result as T
 }
 async function task(label: string, fn: () => Promise<void>, record = false) {
   if (job.value) return
   stopping.value = false
+  const repo = current.value
   job.value = label
   progress.value = {}
   error.value = ''
@@ -262,7 +295,7 @@ async function task(label: string, fn: () => Promise<void>, record = false) {
     await fn()
   } catch (e) {
     report(e)
-    if (record) log(label, String(e), false)
+    if (record) log(label, String(e), false, repo)
   } finally {
     job.value = ''
   }
@@ -270,43 +303,46 @@ async function task(label: string, fn: () => Promise<void>, record = false) {
 function setSnapshots(data: Snapshot[]) {
   snapshots.value = data.sort((a, b) => Date.parse(b.time) - Date.parse(a.time))
 }
-export function connect(folder: string, password: string, name: string) {
+export function connect(folder: string, password: string, name: string, expected?: string) {
   const create = dialog.value === 'create'
   return task(create ? '新建仓库' : '打开仓库', async () => {
-    const data = await run<{ root: string; snapshots: Snapshot[] }>({
+    const data = await run<IdentityChange | { id: string; root: string; snapshots: Snapshot[] }>({
       type: 'open',
       create,
       root: folder,
       password,
+      expected,
+      known: repositories.value.map((repo) => [repo.path, repo.id]),
     })
-    const settings = prefs.value
-    settings.recent = [data.root, ...settings.recent.filter((r) => r !== data.root)]
-    if (!settings.folders[data.root] || draft.value.selected.length) {
-      settings.folders[data.root] = draft.value
+    if ('expected' in data) {
+      mismatch.value = data
+      return
     }
+    const existing = repositories.value.find((repo) => repo.id === data.id)
+    const repo: Repository = existing ?? {
+      id: data.id,
+      path: data.root,
+      name: '',
+      sources: { extra: [], selected: [] },
+      exclusions: { hidden: false, rules: [] },
+    }
+    repo.path = data.root
+    if (!mismatch.value && draft.value.selected.length) repo.sources = draft.value
+    if (create) setRepositoryName(repo, name)
+    repositories.value = [repo, ...repositories.value.filter((r) => r.id !== data.id)]
     draft.value = { extra: [], selected: [] }
-    root.value = data.root
+    activeId.value = data.id
     setSnapshots(data.snapshots)
     dialog.value = ''
     page.value = 'overview'
-    if (create) {
-      log('新建仓库', '已启用密码加密')
-      try {
-        setRepositoryName(data.root, name)
-      } catch {
-        notify('仓库已创建，显示名称未能保存。')
-        return
-      }
-    }
+    if (create) log('新建仓库', '已启用密码加密')
     notify(create ? '仓库已创建' : '仓库已解锁')
   })
 }
 export function lock() {
   return task('锁定仓库', async () => {
     await run({ type: 'lock' })
-    root.value = ''
-    snapshots.value = []
-    page.value = 'overview'
+    clearSession()
     notify('仓库已锁定')
   })
 }
@@ -330,7 +366,13 @@ export function backup() {
         }>({ type: 'backup', paths: sources.value.selected, exclusions: activeExclusions.value })
       } catch (e) {
         // A partial backup can still leave a usable snapshot.
-        await loadSnapshots().catch(() => {})
+        if (current.value) {
+          try {
+            await loadSnapshots()
+          } catch (refreshError) {
+            if (!current.value) throw refreshError
+          }
+        }
         throw e
       }
       const detail =

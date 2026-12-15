@@ -2,17 +2,7 @@
 import { ref } from 'vue'
 import { Asterisk, EyeOff, File, FilePlus, Folder, FolderPlus, Plus, X } from '@lucide/vue'
 import ScrollArea from './ScrollArea.vue'
-import {
-  root,
-  paths,
-  sources,
-  exclusions,
-  insideSources,
-  pick,
-  pretty,
-  saveExclusions,
-  error,
-} from './store'
+import { paths, sources, exclusions, insideSources, pick, pretty, saveExclusions, error } from './store'
 
 const emit = defineEmits<{ close: [] }>()
 const hidden = ref(exclusions.value.hidden)
@@ -61,12 +51,8 @@ function save() {
     addName()
     if (error.value) return
   }
-  try {
-    saveExclusions(root.value, { hidden: hidden.value, rules: rules.value })
-    emit('close')
-  } catch {
-    error.value = '无法在本机保存排除规则，请检查可用空间后重试。'
-  }
+  saveExclusions({ hidden: hidden.value, rules: rules.value })
+  emit('close')
 }
 </script>
 
