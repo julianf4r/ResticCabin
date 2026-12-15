@@ -38,6 +38,7 @@ import {
   page,
   info,
   prefs,
+  saveExclusions,
   root,
   dialog,
   job,
@@ -86,6 +87,7 @@ function start() {
 function forget(path: string) {
   prefs.value.recent = prefs.value.recent.filter((p) => p !== path)
   delete prefs.value.folders[path]
+  saveExclusions(path)
   notify('已从列表移除，磁盘上的文件保持不变')
 }
 </script>

@@ -1,15 +1,21 @@
+use crate::exclusions::{self, Exclusions};
 use serde_json::{json, Value};
 use std::{
     fs,
     io::{BufRead, BufReader, Read, Write},
     path::{Path, PathBuf},
     process::{Command, Stdio},
-    sync::Mutex,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Mutex,
+    },
     thread,
 };
 use zeroize::Zeroizing;
 
 pub type Result<T> = std::result::Result<T, String>;
+
+static CANCELLED: AtomicBool = AtomicBool::new(false);
 
 // execute serializes all operations. Clear the PID before wait so that a
 // concurrent stop request can never target a recycled process ID.
@@ -48,6 +54,7 @@ fn interrupt_process(pid: u32) -> Result<()> {
 }
 
 pub fn interrupt() -> Result<()> {
+    CANCELLED.store(true, Ordering::Relaxed);
     let running = RUNNING.lock().unwrap();
     if let Some(pid) = *running {
         interrupt_process(pid)?;
@@ -198,23 +205,8 @@ fn validate_snapshot_path(path: &str) -> Result<()> {
     Ok(())
 }
 
-// Restic treats --include as a glob relative to the selected snapshot subtree.
-#[cfg(windows)]
 fn include_name(name: &str) -> String {
-    // Go's filepath.Match treats backslashes as separators on Windows.
-    format!("/{}", name.replace('[', "[[]"))
-}
-
-#[cfg(unix)]
-fn include_name(name: &str) -> String {
-    let mut pattern = String::from("/");
-    for c in name.chars() {
-        if "*?[\\]".contains(c) {
-            pattern.push('\\');
-        }
-        pattern.push(c);
-    }
-    pattern
+    format!("/{}", exclusions::literal(name))
 }
 
 fn create_snapshot_directory(parent: &Path, id: &str) -> Result<PathBuf> {
@@ -354,7 +346,13 @@ impl Vault {
         self.run(&["ls", snapshot_id(id)?, path], &|_| {})
     }
 
-    pub fn backup(&self, paths: &[String], progress: &impl Fn(Value)) -> Result<Value> {
+    pub fn backup(
+        &self,
+        paths: &[String],
+        exclusions: &Exclusions,
+        progress: &impl Fn(Value),
+    ) -> Result<Value> {
+        CANCELLED.store(false, Ordering::Relaxed);
         if paths.is_empty() {
             return Err("请至少选择一个文件夹。".into());
         }
@@ -372,7 +370,26 @@ impl Vault {
             }
             sources.push(source);
         }
-        let mut args = vec!["backup", "--"];
+        if exclusions.hidden {
+            progress(json!({"current_files":["正在检查隐藏文件和文件夹…"]}));
+        }
+        let cancelled = || CANCELLED.load(Ordering::Relaxed);
+        let mut patterns = exclusions.patterns(&sources, cancelled)?;
+        let file = exclusions::write_long_list(&mut patterns)?;
+        let mut args = vec!["backup"];
+        if let Some(file) = &file {
+            args.extend([
+                "--exclude-file",
+                file.path().to_str().ok_or("临时目录编码无效。")?,
+            ]);
+        }
+        for pattern in &patterns {
+            args.extend(["--exclude", pattern]);
+        }
+        args.push("--");
+        if cancelled() {
+            return Err("操作已取消。".into());
+        }
         for source in &sources {
             args.push(source.to_str().ok_or("文件夹名称编码无效。")?);
         }
@@ -484,9 +501,13 @@ mod tests {
         assert!(Vault::new(dir.path(), "a\nb".into(), PathBuf::new()).is_err());
         let vault = Vault::new(dir.path(), "pass".into(), PathBuf::new()).unwrap();
         assert!(vault
-            .backup(&[dir.path().to_string_lossy().into_owned()], &|_| {})
+            .backup(
+                &[dir.path().to_string_lossy().into_owned()],
+                &Exclusions::default(),
+                &|_| {}
+            )
             .is_err());
-        assert!(vault.backup(&[], &|_| {}).is_err());
+        assert!(vault.backup(&[], &Exclusions::default(), &|_| {}).is_err());
         fs::write(dir.path().join("important"), b"abc").unwrap();
         assert!(vault.init().is_err());
     }
@@ -523,7 +544,13 @@ mod tests {
         let wrong = Vault::new(&repo, "wrong".into(), binary).unwrap();
         assert!(wrong.snapshots().unwrap_err().contains("密码"));
         let noop = |_: Value| {};
-        let backup = v.backup(&[source.display().to_string()], &noop).unwrap();
+        let backup = v
+            .backup(
+                &[source.display().to_string()],
+                &Exclusions::default(),
+                &noop,
+            )
+            .unwrap();
         let id = backup["snapshot_id"].as_str().unwrap();
         // Restic stores Windows drive C: under /C in the snapshot.
         let source_path = if cfg!(windows) {
@@ -597,5 +624,124 @@ mod tests {
         );
         assert_eq!(restore("/"), output.join(format!("Restic-{}-2", &id[..8])));
         assert_eq!(v.check(&noop).unwrap()["num_errors"], 0);
+    }
+
+    #[test]
+    #[ignore = "requires a system restic executable"]
+    fn real_restic_exclusions() {
+        let temp = tempdir().unwrap();
+        let base = directory(temp.path()).unwrap();
+        let source = base.join("src [1]");
+        let second = base.join("second");
+        let repo = base.join("repo");
+        for dir in [&repo, &source, &second] {
+            fs::create_dir(dir).unwrap();
+        }
+        let keep = [
+            "normal.txt",
+            "copy/file [1].txt",
+            "file 1.txt",
+            "cache 1/x",
+            "深层/keep",
+        ];
+        let skip = [
+            ".env",
+            ".git/HEAD",
+            "深层/.private/token",
+            "深层/.local",
+            "file [1].txt",
+            "cache [1]/x",
+            "node_modules/a",
+            "深层/node_modules/b",
+            "深层/a.log",
+            "a.log",
+            "secret$/note",
+            "flagged",
+            "hidden-folder/file",
+        ];
+        for name in keep.iter().chain(&skip) {
+            let path = source.join(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, name).unwrap();
+        }
+        for name in ["flagged", "hidden-folder"] {
+            #[cfg(target_os = "macos")]
+            assert!(Command::new("chflags")
+                .arg("hidden")
+                .arg(source.join(name))
+                .status()
+                .unwrap()
+                .success());
+            #[cfg(windows)]
+            assert!(Command::new("attrib")
+                .arg("+H")
+                .arg(source.join(name))
+                .status()
+                .unwrap()
+                .success());
+        }
+        fs::write(second.join("a.log"), "ignore").unwrap();
+        fs::write(second.join("file [1].txt"), "keep").unwrap();
+        let v = Vault::new(&repo, "test".into(), detect().unwrap().0).unwrap();
+        v.init().unwrap();
+        let noop = |_: Value| {};
+        let sources = [source.display().to_string(), second.display().to_string()];
+        let backup = |exclusions: &Exclusions| {
+            let data = v.backup(&sources, exclusions, &noop).unwrap();
+            let id = data["snapshot_id"].as_str().unwrap();
+            let entries = v.run(&["ls", id, "--recursive"], &noop).unwrap();
+            entries
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|e| e["path"].as_str().unwrap().to_owned())
+                .collect::<Vec<_>>()
+        };
+        let mut rules = vec![
+            json!({"kind":"file","value":source.join("file [1].txt")}),
+            json!({"kind":"folder","value":source.join("cache [1]")}),
+            json!({"kind":"folder","value":source.join("secret$")}),
+            json!({"kind":"pattern","value":"*.log"}),
+            json!({"kind":"pattern","value":"node_modules"}),
+        ];
+        for long_list in [false, true] {
+            if long_list {
+                rules.extend(
+                    (0..160).map(|i| json!({"kind":"pattern","value":format!("unused-{i}")})),
+                );
+            }
+            let exclusions = serde_json::from_value(json!({"hidden":true, "rules":rules})).unwrap();
+            let result = backup(&exclusions);
+            for name in keep {
+                assert!(
+                    result
+                        .iter()
+                        .any(|p| p.ends_with(&format!("/src [1]/{name}"))),
+                    "{name}: {result:?}"
+                );
+            }
+            for name in skip {
+                assert!(
+                    !result
+                        .iter()
+                        .any(|p| p.ends_with(&format!("/src [1]/{name}"))),
+                    "{name}: {result:?}"
+                );
+            }
+            assert!(result.iter().any(|p| p.ends_with("/second/file [1].txt")));
+            assert!(!result.iter().any(|p| p.ends_with("/second/a.log")));
+            assert!(!result
+                .iter()
+                .any(|p| p.ends_with("/.git") || p.ends_with("/hidden-folder")));
+        }
+        let unfiltered = backup(&Exclusions::default());
+        for name in skip {
+            assert!(
+                unfiltered
+                    .iter()
+                    .any(|p| p.ends_with(&format!("/src [1]/{name}"))),
+                "{name}"
+            );
+        }
     }
 }

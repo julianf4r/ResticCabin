@@ -49,13 +49,17 @@ test('desktop workflow from local build', async () => {
       window.__TAURI_INTERNALS__ = {
         metadata: { currentWindow: { label: 'main' } },
         transformCallback: () => 1,
-        invoke: async (cmd, { action, multiple, title } = {}) => {
+        invoke: async (cmd, { action, multiple, title, files } = {}) => {
           if (cmd === 'info')
             return {
               version: ++checks > 2 ? '0.20.0' : null,
               home,
               windows,
             }
+          if (cmd === 'folders' && files)
+            return ['/Volumes/Work/Projects/private [1].txt', '/Volumes/Work/Photos/debug.txt']
+          if (cmd === 'folders' && title === '选择要排除的文件夹')
+            return ['/Volumes/Work/Projects/cache']
           if (cmd === 'folders' && title === '选择恢复位置')
             return [restoreCount++ === 0 ? '/Existing' : '/Recovered']
           if (cmd === 'folders')
@@ -65,6 +69,7 @@ test('desktop workflow from local build', async () => {
           if (cmd !== 'execute') return
           if (action.type === 'open') return { root: action.root, snapshots: backups }
           if (action.type === 'backup') {
+            window.backupExclusions = action.exclusions
             const summary = {
               snapshot_id: 'a'.repeat(64),
               total_files_processed: 1,
@@ -178,9 +183,48 @@ test('desktop workflow from local build', async () => {
     await page.getByText('两次输入的密码不一致。').waitFor()
     await page.getByPlaceholder('再次输入密码').fill('test-secret')
     await click('创建仓库')
+    await click('排除规则')
+    const toggle = page.getByRole('switch', { name: '排除隐藏文件和文件夹' })
+    const pattern = page.getByLabel('按名称排除')
+    assert.equal(await toggle.isChecked(), false)
+    await toggle.click()
+    await pattern.fill('*')
+    await click('添加')
+    await page
+      .getByRole('alert')
+      .getByText(/请输入文件/)
+      .waitFor()
+    await pattern.fill('*.log')
+    await pattern.press('Enter')
+    await click('选择文件')
+    await click('选择文件夹')
+    await click('选择文件夹')
+    assert.equal(await page.locator('.rule-item').count(), 4)
+    await page.getByText('本次未选').waitFor()
+    await click('移除规则 /Volumes/Work/Photos/debug.txt')
+    await shot('exclusions')
+    await click('保存规则')
+    await click('排除规则')
+    assert.equal(await toggle.isChecked(), true)
+    await toggle.click()
+    await click('移除规则 *.log')
+    await click('取消')
     await click('立即备份')
-    assert.equal(await page.locator('.path-box').innerText(), '/Volumes/Work/Projects')
+    assert.equal(await page.locator('.path-box').first().innerText(), '/Volumes/Work/Projects')
+    assert.equal(
+      await page.locator('.excluded-paths').innerText(),
+      '隐藏文件和文件夹\n名称匹配 · *.log\n/Volumes/Work/Projects/private [1].txt\n/Volumes/Work/Projects/cache',
+    )
+    await shot('exclusions-confirm')
     await click('开始备份')
+    assert.deepEqual(await page.evaluate(() => window.backupExclusions), {
+      hidden: true,
+      rules: [
+        { kind: 'pattern', value: '*.log' },
+        { kind: 'file', value: '/Volumes/Work/Projects/private [1].txt' },
+        { kind: 'folder', value: '/Volumes/Work/Projects/cache' },
+      ],
+    })
     await page.locator('.stats').getByText('12 B').waitFor()
     await shot('connected')
     await page.locator('nav button').nth(1).click()
@@ -333,7 +377,17 @@ test('desktop workflow from local build', async () => {
     await page.locator('.repo-list .repo').first().click()
     await page.getByPlaceholder('输入密码以解锁').fill('test-secret')
     await click('解锁仓库')
+    await click('深色')
+    await click('排除规则')
+    await shot('exclusions-dark')
+    assert.equal(await toggle.isChecked(), true)
+    assert.equal(await page.locator('.rule-item').count(), 3)
+    await toggle.click()
+    for (let i = 0; i < 3; i++) await page.getByTitle('移除规则').first().click()
+    await click('保存规则')
+    await click('浅色')
     await click('立即备份')
+    assert.equal(await page.locator('.excluded-paths').count(), 0)
     await page.locator('.path-box .scroll-track.y').waitFor()
     await shot('scroll-areas')
     const dialogList = page.locator('.path-box .scroll-viewport')

@@ -1,7 +1,17 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { FolderPlus, Folder, X, Check } from '@lucide/vue'
-import { addSources, removeSource, paths, sources, pretty, basename } from './store'
+import { FolderPlus, Folder, X, Check, ListFilter } from '@lucide/vue'
+import {
+  addSources,
+  removeSource,
+  paths,
+  sources,
+  pretty,
+  basename,
+  root,
+  dialog,
+  exclusionCount,
+} from './store'
 
 const selected = computed({
   get: () => sources.value.selected,
@@ -18,10 +28,19 @@ const all = computed(() => paths.value.every((p) => selected.value.includes(p)))
   <section>
     <div class="section-head">
       <h2>备份来源</h2>
-      <template v-if="paths.length">
-        <span class="muted">已选 {{ selected.length }} 项</span>
-        <button class="button right" @click="addSources"><FolderPlus />添加文件夹</button>
-      </template>
+      <span v-if="paths.length" class="muted">已选 {{ selected.length }} 项</span>
+      <button
+        v-if="root"
+        class="button right"
+        :class="{ filtered: exclusionCount }"
+        aria-label="排除规则"
+        @click="dialog = 'exclusions'"
+      >
+        <ListFilter />排除规则<span v-if="exclusionCount" class="count">{{ exclusionCount }}</span>
+      </button>
+      <button v-if="paths.length" class="button" :class="{ right: !root }" @click="addSources">
+        <FolderPlus />添加文件夹
+      </button>
     </div>
     <button
       v-if="!paths.length"

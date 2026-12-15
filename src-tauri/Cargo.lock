@@ -2291,6 +2291,7 @@ name = "restic-cabin"
 version = "0.1.0"
 dependencies = [
  "dunce",
+ "glob",
  "serde",
  "serde_json",
  "tauri",

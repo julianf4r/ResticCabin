@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch, nextTick } from 'vue'
 import ScrollArea from './ScrollArea.vue'
+import ExclusionEditor from './ExclusionEditor.vue'
 import {
   Eye,
   EyeOff,
@@ -27,6 +28,7 @@ import {
   pick,
   restoring,
   sources,
+  activeExclusions,
   backup,
   restore,
   progress,
@@ -44,6 +46,7 @@ const titles = {
   create: '新建仓库',
   open: '打开仓库',
   backup: '确认备份',
+  exclusions: '排除规则',
   restore: '恢复文件',
   done: '恢复完成',
   clearHistory: '清空日志？',
@@ -123,7 +126,12 @@ function submit() {
 }
 </script>
 <template>
-  <dialog ref="modal" @cancel.prevent="dismiss" aria-labelledby="modal-title">
+  <dialog
+    :class="{ 'rules-modal': dialog === 'exclusions' }"
+    ref="modal"
+    @cancel.prevent="dismiss"
+    aria-labelledby="modal-title"
+  >
     <ScrollArea class="dialog-scroll">
       <div v-if="job && !connecting" class="working">
         <h2 id="modal-title">
@@ -144,6 +152,7 @@ function submit() {
           {{ stopping ? '正在取消…' : '取消操作' }}
         </button>
       </div>
+      <ExclusionEditor v-else-if="dialog === 'exclusions'" @close="dismiss" />
       <form v-else @submit.prevent="submit">
         <div class="dialog-title">
           <h2 id="modal-title">{{ dialog ? titles[dialog] : '操作未完成' }}</h2>
@@ -207,6 +216,17 @@ function submit() {
             <ScrollArea class="path-box">
               <div v-for="p in sources.selected" :key="p">{{ pretty(p) }}</div>
             </ScrollArea>
+            <template v-if="activeExclusions.hidden || activeExclusions.rules.length">
+              <div class="field">
+                本次排除
+                <ScrollArea class="path-box excluded-paths">
+                  <div v-if="activeExclusions.hidden">隐藏文件和文件夹</div>
+                  <div v-for="rule in activeExclusions.rules" :key="rule.value">
+                    {{ rule.kind === 'pattern' ? '名称匹配 · ' + rule.value : pretty(rule.value) }}
+                  </div>
+                </ScrollArea>
+              </div>
+            </template>
             <p>保存到 {{ pretty(root) }}</p>
           </template>
           <template v-else-if="dialog === 'restore'">

@@ -72,11 +72,52 @@ export async function cancel() {
 export const progress = ref<Progress>({})
 export const notice = ref('')
 export const error = ref('')
-export const dialog = ref<'create' | 'open' | 'backup' | 'restore' | 'done' | 'clearHistory' | ''>('')
+export const dialog = ref<
+  'exclusions' | 'create' | 'open' | 'backup' | 'restore' | 'done' | 'clearHistory' | ''
+>('')
 export const restoring = ref({ id: '', path: '/', parent: '', target: '' })
 const draft = ref<SourceList>({ extra: [], selected: [] })
 export const sources = computed(() => (root.value ? prefs.value.folders[root.value] : draft.value))
 export const paths = computed(() => [...new Set([...sources.value.extra, ...sources.value.selected])])
+interface Rule {
+  kind: 'file' | 'folder' | 'pattern'
+  value: string
+}
+interface Exclusions {
+  hidden: boolean
+  rules: Rule[]
+}
+
+// Keep exclusion settings separate from the list of backup sources.
+const savedExclusions = ref<Record<string, Exclusions>>(
+  JSON.parse(localStorage.getItem('backupExclusions') || '{}'),
+)
+export const exclusions = computed<Exclusions>(
+  () => savedExclusions.value[root.value] ?? { hidden: false, rules: [] },
+)
+export const exclusionCount = computed(
+  () => exclusions.value.rules.length + Number(exclusions.value.hidden),
+)
+export function saveExclusions(repo: string, settings?: Exclusions) {
+  const next = { ...savedExclusions.value }
+  if (settings && (settings.hidden || settings.rules.length)) next[repo] = settings
+  else delete next[repo]
+  localStorage.setItem('backupExclusions', JSON.stringify(next))
+  savedExclusions.value = next
+}
+export function insideSources(path: string, folders: string[]) {
+  const separator = info.value.windows ? '\\' : '/'
+  return folders.some((folder) =>
+    path.startsWith(folder.endsWith(separator) ? folder : folder + separator),
+  )
+}
+export const activeExclusions = computed(() => ({
+  hidden: exclusions.value.hidden,
+  rules: exclusions.value.rules.filter(
+    (rule) => rule.kind === 'pattern' || insideSources(rule.value, sources.value.selected),
+  ),
+}))
+
 const windowHandle = getCurrentWindow()
 watch(prefs, (value) => localStorage.setItem('preferences', JSON.stringify(value)), { deep: true })
 const appearance = matchMedia('(prefers-color-scheme: dark)')
@@ -174,9 +215,9 @@ function log(label: string, detail: string, success = true) {
   items.unshift({ time: new Date().toISOString(), repo: root.value, label, detail, success })
   items.splice(100)
 }
-export async function pick(title: string, multiple = false) {
+export async function pick(title: string, multiple = false, files = false) {
   try {
-    return await invoke<string[]>('folders', { title, multiple })
+    return await invoke<string[]>('folders', { title, multiple, files })
   } catch (e) {
     report(e)
     return []
@@ -263,7 +304,7 @@ export function backup() {
           snapshot_id: string
           total_files_processed: number
           total_bytes_processed: number
-        }>({ type: 'backup', paths: sources.value.selected })
+        }>({ type: 'backup', paths: sources.value.selected, exclusions: activeExclusions.value })
       } catch (e) {
         // A partial backup can still leave a usable snapshot.
         await loadSnapshots().catch(() => {})

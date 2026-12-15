@@ -1,6 +1,7 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod engine;
+mod exclusions;
 
 use engine::{Result, Vault};
 use serde::Deserialize;
@@ -23,6 +24,7 @@ enum Action {
     Snapshots,
     Backup {
         paths: Vec<String>,
+        exclusions: exclusions::Exclusions,
     },
     List {
         id: String,
@@ -71,7 +73,9 @@ async fn execute(app: tauri::AppHandle, action: Action, progress: Channel<Value>
                 let vault = session.as_ref().ok_or("请先打开仓库。")?;
                 match other {
                     Action::Snapshots => vault.snapshots(),
-                    Action::Backup { paths } => vault.backup(&paths, &report),
+                    Action::Backup { paths, exclusions } => {
+                        vault.backup(&paths, &exclusions, &report)
+                    }
                     Action::List { id, path } => vault.list(&id, &path),
                     Action::Restore { id, path, parent } => {
                         vault.restore(&id, &path, &parent, &report)
@@ -92,10 +96,17 @@ fn cancel() -> Result<()> {
 }
 
 #[tauri::command]
-async fn folders(app: tauri::AppHandle, multiple: bool, title: String) -> Result<Vec<PathBuf>> {
+async fn folders(
+    app: tauri::AppHandle,
+    multiple: bool,
+    title: String,
+    files: bool,
+) -> Result<Vec<PathBuf>> {
     tauri::async_runtime::spawn_blocking(move || {
         let dialog = app.dialog().file().set_title(title);
-        let paths = if multiple {
+        let paths = if files {
+            dialog.blocking_pick_files().unwrap_or_default()
+        } else if multiple {
             dialog.blocking_pick_folders().unwrap_or_default()
         } else {
             dialog.blocking_pick_folder().into_iter().collect()

@@ -949,3 +949,15 @@ progress {
     font-size: 12px;
   }
 }
+dialog.rules-modal {
+  width: min(536px, 90vw);
+}
+.button.filtered {
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 26%, var(--line));
+  background: var(--soft);
+}
+.excluded-paths {
+  max-height: 132px;
+  font-weight: 400;
+}
