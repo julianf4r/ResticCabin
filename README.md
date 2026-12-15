@@ -1,12 +1,15 @@
 # ResticCabin
 
-macOS 本地文件夹备份工具，使用 Tauri 2、Vue 3 和系统安装的 Restic。支持本机和外接磁盘，提供浅色、深色与跟随系统三种外观。
+本地文件夹备份工具。支持本机和外接磁盘。
 
 ## 安装 Restic
 
-应用启动时检测系统中的 Restic。若未找到，请先安装 Restic。使用 Homebrew 时，在终端运行 `brew install restic`，再回到应用点击「重新检测」。
+ResticCabin 使用系统中的 [Restic](https://restic.readthedocs.io/en/stable/020_installation.html)，安装包不含 Restic。请根据操作系统选择安装方式。
 
-应用检查 PATH、Homebrew、MacPorts 及常用的用户级安装目录。可在终端运行 `restic version` 验证安装。
+- macOS 用户可在终端运行 `brew install restic`。
+- Windows 用户可在 PowerShell 运行 `winget install -e --id restic.restic --scope machine`，也可以将 `restic.exe` 所在目录加入 PATH。
+
+安装后可运行 `restic version` 确认版本，再回到应用点击「重新检测」。若刚修改了 PATH，请退出并重新打开应用。
 
 ## 第一次备份
 

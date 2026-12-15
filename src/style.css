@@ -36,6 +36,8 @@
     BlinkMacSystemFont,
     'PingFang SC',
     'Helvetica Neue',
+    'Segoe UI',
+    'Microsoft YaHei UI',
     sans-serif;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
@@ -293,6 +295,9 @@ aside {
   font-size: 17px;
   letter-spacing: -0.55px;
 }
+.windows .brand {
+  padding-top: 18px;
+}
 .brand img {
   width: 38px;
   height: 38px;
@@ -491,6 +496,17 @@ header {
   display: flex;
   gap: 11px;
   margin-top: 25px;
+}
+.windows .install {
+  max-width: min(100%, 560px);
+}
+.windows .install .buttons {
+  flex-wrap: wrap;
+  margin-top: 14px;
+}
+.windows .install code {
+  min-height: 39px;
+  padding-block: 6px;
 }
 .install code {
   display: flex;

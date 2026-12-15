@@ -32,7 +32,16 @@ test('desktop workflow from local build', async () => {
       '项目'.repeat(32),
     ]
     await page.addInitScript((levels) => {
-      const home = '/Users/test'
+      const windows = location.search === '?windows'
+      const home = windows ? 'C:\\Users\\test' : '/Users/test'
+      if (windows) {
+        localStorage.preferences = JSON.stringify({
+          theme: 'system',
+          recent: ['D:\\Backups\\Archive'],
+          folders: {},
+          history: [],
+        })
+      }
       let backups = []
       let checks = 0
       let restoreCount = 0
@@ -45,6 +54,7 @@ test('desktop workflow from local build', async () => {
             return {
               version: ++checks > 2 ? '0.20.0' : null,
               home,
+              windows,
             }
           if (cmd === 'folders' && title === '选择恢复位置')
             return [restoreCount++ === 0 ? '/Existing' : '/Recovered']
@@ -95,6 +105,13 @@ test('desktop workflow from local build', async () => {
         },
       }
     }, levels)
+    await page.goto('https://app.localhost/?windows')
+    await page.getByText(/winget install .*restic\.restic/).waitFor()
+    assert.equal(await page.getByText('brew install restic').count(), 0)
+    await page.getByRole('button', { name: '重新检测' }).click()
+    await page.getByRole('button', { name: '重新检测' }).click()
+    await page.locator('.repo-list').getByText('Archive', { exact: true }).waitFor()
+    await page.evaluate(() => localStorage.removeItem('preferences'))
     await page.goto('https://app.localhost/')
     const click = (name) => page.getByRole('button', { name, exact: true }).first().click()
     const shot = async (name) => {

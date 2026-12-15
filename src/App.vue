@@ -91,7 +91,7 @@ function forget(path: string) {
 </script>
 
 <template>
-  <div class="shell" :inert="!!job">
+  <div class="shell" :class="{ windows: info.windows }" :inert="!!job">
     <aside data-tauri-drag-region>
       <div class="brand" data-tauri-drag-region>
         <img src="./mark.svg" alt="" draggable="false" />ResticCabin
@@ -180,9 +180,11 @@ function forget(path: string) {
               <div class="intro install" aria-live="polite">
                 <div class="badge"><ShieldCheck />本地加密备份</div>
                 <h2>{{ detecting ? '正在检测 Restic…' : '请先安装 Restic' }}</h2>
-                <p>使用 Homebrew 时，在终端运行以下命令。</p>
+                <p v-if="info.windows">在 PowerShell 中运行以下命令，安装后重新检测。</p>
+                <p v-else>使用 Homebrew 时，在终端运行以下命令。</p>
                 <div class="buttons">
-                  <code>brew install restic</code>
+                  <code v-if="info.windows">winget install -e --id restic.restic --scope machine</code>
+                  <code v-else>brew install restic</code>
                   <button class="button primary" :disabled="detecting" @click="detectRestic(true)">
                     <RefreshCw :class="{ spin: detecting }" />重新检测
                   </button>

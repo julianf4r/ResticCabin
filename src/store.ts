@@ -51,9 +51,10 @@ export const prefs = ref<Preferences>(
 )
 export const page = ref<Page>('overview')
 export const detecting = ref(false)
-export const info = ref<{ version: string | null; home: string }>({
+export const info = ref<{ version: string | null; home: string; windows: boolean }>({
   version: null,
   home: '',
+  windows: false,
 })
 export const root = ref('')
 export const snapshots = ref<Snapshot[]>([])
@@ -126,12 +127,14 @@ export async function init() {
   }
 }
 export function pretty(path: string) {
-  return info.value.home && path.startsWith(info.value.home + '/')
+  return info.value.home && path.startsWith(info.value.home + (info.value.windows ? '\\' : '/'))
     ? '~' + path.slice(info.value.home.length)
     : path
 }
 export function basename(path: string) {
-  return path.split('/').pop() || path
+  // Snapshot paths use '/' even on Windows. Local paths can include a drive or UNC share.
+  const separator = path.includes('\\') && !path.startsWith('/') ? /[\\/]/ : '/'
+  return path.split(separator).pop() || path
 }
 export function date(time: string) {
   return new Date(time).toLocaleString('zh-CN', {

@@ -1,3 +1,5 @@
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
 mod engine;
 
 use engine::{Result, Vault};
@@ -114,7 +116,7 @@ async fn info(app: tauri::AppHandle) -> Result<Value> {
         .await
         .map_err(|e| e.to_string())?
         .map(|(_, version)| version);
-    Ok(json!({"version":version,"home":home}))
+    Ok(json!({"version":version,"home":home,"windows":cfg!(windows)}))
 }
 
 fn main() {

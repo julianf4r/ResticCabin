@@ -15,17 +15,42 @@ pub type Result<T> = std::result::Result<T, String>;
 // concurrent stop request can never target a recycled process ID.
 static RUNNING: Mutex<Option<u32>> = Mutex::new(None);
 
+#[cfg(windows)]
+fn interrupt_process(pid: u32) -> Result<()> {
+    use windows_sys::Win32::System::Console::{
+        AttachConsole, FreeConsole, GenerateConsoleCtrlEvent, CTRL_BREAK_EVENT,
+    };
+    // Share Restic's hidden console just long enough to signal its own group.
+    unsafe {
+        if AttachConsole(pid) == 0 {
+            return Err(std::io::Error::last_os_error().to_string());
+        }
+        let sent = GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, pid);
+        FreeConsole();
+        if sent == 0 {
+            return Err("操作未能取消。".into());
+        }
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn interrupt_process(pid: u32) -> Result<()> {
+    let status = Command::new("/bin/kill")
+        .arg("-INT")
+        .arg(pid.to_string())
+        .status()
+        .map_err(|e| e.to_string())?;
+    if !status.success() {
+        return Err("操作未能取消。".into());
+    }
+    Ok(())
+}
+
 pub fn interrupt() -> Result<()> {
     let running = RUNNING.lock().unwrap();
     if let Some(pid) = *running {
-        let status = Command::new("/bin/kill")
-            .arg("-INT")
-            .arg(pid.to_string())
-            .status()
-            .map_err(|e| e.to_string())?;
-        if !status.success() {
-            return Err("操作未能取消。".into());
-        }
+        interrupt_process(pid)?;
     }
     Ok(())
 }
@@ -43,25 +68,54 @@ fn directory(path: &Path) -> Result<PathBuf> {
             path.display()
         ));
     }
-    path.canonicalize().map_err(|e| e.to_string())
+    dunce::canonicalize(path).map_err(|e| e.to_string())
+}
+
+fn restic_command(binary: &Path) -> Command {
+    let command = Command::new(binary);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        use windows_sys::Win32::System::Threading::{CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW};
+        let mut command = command;
+        command.creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP);
+        command
+    }
+    #[cfg(unix)]
+    command
 }
 
 pub fn detect() -> Option<(PathBuf, String)> {
     let mut dirs: Vec<_> = std::env::var_os("PATH")
         .map(|path| std::env::split_paths(&path).collect())
         .unwrap_or_default();
-    // Finder launches usually do not inherit the shell's Homebrew PATH.
-    dirs.extend(
-        [
-            "/opt/homebrew/bin",
-            "/usr/local/bin",
-            "/opt/local/bin",
-            "/run/current-system/sw/bin",
-        ]
-        .map(PathBuf::from),
-    );
-    if let Some(home) = std::env::home_dir() {
-        dirs.extend([".local/bin", "bin", ".nix-profile/bin"].map(|dir| home.join(dir)));
+    #[cfg(windows)]
+    {
+        if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+            dirs.push(PathBuf::from(local).join("Microsoft/WinGet/Links"));
+        }
+        if let Some(program_files) = std::env::var_os("ProgramFiles") {
+            dirs.push(PathBuf::from(program_files).join("WinGet/Links"));
+        }
+        if let Some(home) = std::env::home_dir() {
+            dirs.push(home.join("scoop/shims"));
+        }
+    }
+    #[cfg(unix)]
+    {
+        // Finder launches usually do not inherit the shell's Homebrew PATH.
+        dirs.extend(
+            [
+                "/opt/homebrew/bin",
+                "/usr/local/bin",
+                "/opt/local/bin",
+                "/run/current-system/sw/bin",
+            ]
+            .map(PathBuf::from),
+        );
+        if let Some(home) = std::env::home_dir() {
+            dirs.extend([".local/bin", "bin", ".nix-profile/bin"].map(|dir| home.join(dir)));
+        }
     }
     find_restic(dirs)
 }
@@ -70,11 +124,13 @@ fn find_restic(dirs: Vec<PathBuf>) -> Option<(PathBuf, String)> {
     dirs.into_iter()
         .filter(|dir| dir.is_absolute())
         .find_map(|dir| {
-            let path = dir.join("restic");
+            let path = dir
+                .join("restic")
+                .with_extension(std::env::consts::EXE_EXTENSION);
             if !path.is_file() {
                 return None;
             }
-            let result = Command::new(&path).arg("version").output().ok()?;
+            let result = restic_command(&path).arg("version").output().ok()?;
             let stdout = std::str::from_utf8(&result.stdout).ok()?;
             let mut tokens = stdout.split_whitespace();
             if !result.status.success() || tokens.next()? != "restic" {
@@ -127,6 +183,12 @@ fn validate_snapshot_path(path: &str) -> Result<()> {
     if path == "/" {
         return Ok(());
     }
+    #[cfg(windows)]
+    if path.contains(['\\', ':', '*', '?', '"', '<', '>', '|'])
+        || path.split('/').any(|s| s.ends_with(['.', ' ']))
+    {
+        return Err("快照路径包含 Windows 不支持的名称。".into());
+    }
     if !path.starts_with('/')
         || path.contains('\0')
         || path[1..].split('/').any(|c| matches!(c, "" | "." | ".."))
@@ -137,6 +199,13 @@ fn validate_snapshot_path(path: &str) -> Result<()> {
 }
 
 // Restic treats --include as a glob relative to the selected snapshot subtree.
+#[cfg(windows)]
+fn include_name(name: &str) -> String {
+    // Go's filepath.Match treats backslashes as separators on Windows.
+    format!("/{}", name.replace('[', "[[]"))
+}
+
+#[cfg(unix)]
 fn include_name(name: &str) -> String {
     let mut pattern = String::from("/");
     for c in name.chars() {
@@ -179,7 +248,7 @@ impl Vault {
 
     // Never put passwords in argv or env.
     fn run(&self, args: &[&str], progress: &impl Fn(Value)) -> Result<Value> {
-        let mut command = Command::new(&self.binary);
+        let mut command = restic_command(&self.binary);
         for key in std::env::vars_os().map(|(k, _)| k) {
             if key.to_string_lossy().starts_with("RESTIC_") {
                 command.env_remove(key);
@@ -372,6 +441,7 @@ mod tests {
     use super::*;
     use tempfile::tempdir;
 
+    #[cfg(unix)]
     #[test]
     fn detection_requires_a_working_restic() {
         use std::os::unix::fs::PermissionsExt;
@@ -390,6 +460,15 @@ mod tests {
         )
         .unwrap();
         assert_eq!(probe(), Some((path, "1.2.3".into())));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_restore_names_are_literal() {
+        for path in ["/C/..\\folder", "/C/D:other", "/C/*.txt", "/C/folder."] {
+            assert!(validate_snapshot_path(path).is_err());
+        }
+        assert_eq!(include_name("照片 [1]"), "/照片 [[]1]");
     }
 
     #[test]
@@ -417,12 +496,17 @@ mod tests {
     fn real_restic_round_trip() {
         let (binary, _) = detect().expect("请先安装 Restic");
         let dir = tempdir().unwrap();
-        let base = dir.path().canonicalize().unwrap();
+        let base = directory(dir.path()).unwrap();
         let repo = base.join("仓库");
         let source = base.join("photo [2026]");
         fs::create_dir(&repo).unwrap();
         fs::create_dir(&source).unwrap();
-        let selected = source.join("星*.txt");
+        let filename = if cfg!(windows) {
+            "星[空].txt"
+        } else {
+            "星*.txt"
+        };
+        let selected = source.join(filename);
         let other = source.join("星空.txt");
         fs::write(&selected, "你好").unwrap();
         fs::write(&other, "other").unwrap();
@@ -441,13 +525,24 @@ mod tests {
         let noop = |_: Value| {};
         let backup = v.backup(&[source.display().to_string()], &noop).unwrap();
         let id = backup["snapshot_id"].as_str().unwrap();
+        // Restic stores Windows drive C: under /C in the snapshot.
+        let source_path = if cfg!(windows) {
+            format!(
+                "/{}",
+                source
+                    .display()
+                    .to_string()
+                    .replace(':', "")
+                    .replace('\\', "/")
+            )
+        } else {
+            source.display().to_string()
+        };
+        let selected_path = format!("{source_path}/{filename}");
+        let photos_path = format!("{source_path}/照片 [1]");
         assert_eq!(v.snapshots().unwrap()[0]["id"], id);
         assert_eq!(
-            v.list(id, source.to_str().unwrap())
-                .unwrap()
-                .as_array()
-                .unwrap()
-                .len(),
+            v.list(id, &source_path).unwrap().as_array().unwrap().len(),
             5
         );
         assert!(v.restore(id, "/", &repo, &noop).is_err());
@@ -457,41 +552,47 @@ mod tests {
             let result = v.restore(id, path, &output, &noop).unwrap();
             PathBuf::from(result["target"].as_str().unwrap())
         };
-        let one = restore(selected.to_str().unwrap());
-        assert_eq!(one, output.join("星*.txt"));
+        let one = restore(&selected_path);
+        assert_eq!(one, output.join(filename));
         assert_eq!(fs::read_to_string(&one).unwrap(), "你好");
         assert_eq!(fs::read_dir(&output).unwrap().count(), 1);
 
-        let folder = restore(photos.to_str().unwrap());
+        let folder = restore(&photos_path);
         assert_eq!(folder, output.join("照片 [1]"));
         assert_eq!(
             fs::read_to_string(folder.join("2026/海边.jpg")).unwrap(),
             "photo"
         );
         assert_eq!(fs::read_dir(&output).unwrap().count(), 2);
-        assert!(restore(empty.to_str().unwrap()).is_dir());
+        assert!(restore(&format!("{source_path}/空目录")).is_dir());
 
         // Conflicts must neither overwrite a file nor merge into an existing folder.
         fs::write(&one, "keep").unwrap();
         assert!(v
-            .restore(id, selected.to_str().unwrap(), &output, &noop)
+            .restore(id, &selected_path, &output, &noop)
             .unwrap_err()
             .contains("已存在"));
         assert_eq!(fs::read_to_string(&one).unwrap(), "keep");
         assert!(v
-            .restore(id, photos.to_str().unwrap(), &output, &noop)
+            .restore(id, &photos_path, &output, &noop)
             .unwrap_err()
             .contains("已存在"));
-        std::os::unix::fs::symlink("missing", output.join("星空.txt")).unwrap();
-        assert!(v
-            .restore(id, other.to_str().unwrap(), &output, &noop)
-            .unwrap_err()
-            .contains("已存在"));
-
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink("missing", output.join("星空.txt")).unwrap();
+            assert!(v
+                .restore(id, other.to_str().unwrap(), &output, &noop)
+                .unwrap_err()
+                .contains("已存在"));
+        }
         let all = restore("/");
         assert_eq!(all, output.join(format!("Restic-{}", &id[..8])));
         assert_eq!(
-            fs::read_to_string(all.join(other.strip_prefix("/").unwrap())).unwrap(),
+            fs::read_to_string(
+                all.join(source_path.trim_start_matches('/'))
+                    .join("星空.txt")
+            )
+            .unwrap(),
             "other"
         );
         assert_eq!(restore("/"), output.join(format!("Restic-{}-2", &id[..8])));
