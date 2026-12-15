@@ -21,7 +21,17 @@ test('desktop workflow from local build', async () => {
       }
       return route.abort()
     })
-    await page.addInitScript(() => {
+    const levels = [
+      'Users',
+      'test',
+      'Documents',
+      'ChatGPT',
+      '查找耳机',
+      'outputs',
+      'samsung-phones-2026-1',
+      '项目'.repeat(32),
+    ]
+    await page.addInitScript((levels) => {
       const home = '/Users/test'
       let backups = []
       let checks = 0
@@ -59,20 +69,22 @@ test('desktop workflow from local build', async () => {
             return summary
           }
           if (action.type === 'snapshots') return backups
-          if (action.type === 'list')
-            return [
-              {
-                name: 'test.txt',
-                path: '/test.txt',
-                type: 'file',
-                size: 12,
-                mtime: new Date().toISOString(),
-              },
-            ]
+          if (action.type === 'list') {
+            const level = action.path.split('/').filter(Boolean).length
+            const prefix = action.path === '/' ? '' : action.path
+            const mtime = new Date().toISOString()
+            const name = levels[level]
+            const rows = name ? [{ name, path: prefix + '/' + name, type: 'dir', mtime }] : []
+            for (let i = 0; i < (level >= 7 ? 24 : 1); i++) {
+              const file = 'notes-' + i + '.txt'
+              rows.push({ name: file, path: prefix + '/' + file, type: 'file', size: 12, mtime })
+            }
+            return rows
+          }
           if (action.type === 'restore') return { target: '/tmp/Restic-aaaaaaaa' }
         },
       }
-    })
+    }, levels)
     await page.goto('https://app.localhost/')
     const click = (name) => page.getByRole('button', { name, exact: true }).first().click()
     const shot = async (name) => {
@@ -132,7 +144,81 @@ test('desktop workflow from local build', async () => {
     await shot('connected')
     await page.locator('nav button').nth(1).click()
     await click('浏览')
-    await page.getByTitle('恢复此项').click()
+    for (const name of levels.slice(0, -1)) {
+      await page.locator('.row-link').getByText(name, { exact: true }).click()
+    }
+    const trail = page.getByRole('navigation', { name: '快照路径' })
+    const more = trail.getByRole('button', { name: '显示上级目录' })
+    const current = trail.locator('[aria-current=location]')
+    await more.waitFor()
+    assert.equal(await current.innerText(), levels.at(-2))
+    const assertFit = async () => {
+      assert.equal(await trail.evaluate((el) => el.scrollWidth <= el.clientWidth + 1), true)
+      assert.equal(await page.locator('.scroll > .scroll-track.x').count(), 0)
+      assert.equal(await page.locator('.crumbs .search').evaluate((el) => el.clientWidth), 228)
+    }
+    await assertFit()
+    await page.locator('.scroll > .scroll-track.y').waitFor()
+    await click('深色')
+    await page.locator('.toast').waitFor({ state: 'hidden', timeout: 6000 })
+    await shot('breadcrumbs')
+    await more.click()
+    await trail.locator('.ancestors').waitFor()
+    assert.equal(
+      await trail
+        .locator('.ancestors .scroll-viewport')
+        .evaluate((el) => el.scrollWidth === el.clientWidth),
+      true,
+    )
+    assert.ok(await trail.locator('.ancestors').evaluate((el) => el.clientHeight > 150))
+    await shot('ancestors')
+    await page.keyboard.press('Escape')
+    await trail.locator('.ancestors').waitFor({ state: 'hidden' })
+    await page.setViewportSize({ width: 1470, height: 800 })
+    await more.waitFor({ state: 'hidden' })
+    await assertFit()
+    await page.setViewportSize({ width: 880, height: 628 })
+    await more.waitFor()
+    await page.locator('.row-link').getByText(levels.at(-1), { exact: true }).click()
+    assert.equal(await current.getAttribute('title'), '/' + levels.join('/'))
+    await assertFit()
+    await shot('long-name')
+    await more.click()
+    await trail.locator('.ancestors .scroll-track.y').waitFor()
+    await page.getByPlaceholder('搜索当前目录').click()
+    assert.equal(await more.getAttribute('aria-expanded'), 'false')
+    const viewport = page.locator('.scroll > .scroll-viewport')
+    // Exercise both rails with a wide document, even though the path never scrolls.
+    const body = viewport.locator(':scope > .scroll-body')
+    await body.evaluate((el) => {
+      el.style.width = '160%'
+    })
+    for (const axis of ['x', 'y']) {
+      const thumb = page.locator('.scroll > .scroll-track.' + axis + ' .scroll-thumb')
+      const box = await thumb.boundingBox()
+      const x = box.x + box.width / 2,
+        y = box.y + box.height / 2
+      await page.mouse.move(x, y)
+      await page.mouse.down()
+      await page.mouse.move(x + (axis === 'x' ? 70 : 0), y + (axis === 'y' ? 70 : 0), { steps: 4 })
+      await page.mouse.up()
+      assert.ok(
+        await viewport.evaluate(
+          (el, axis) => (axis === 'x' ? el.scrollLeft > 0 : el.scrollTop > 0),
+          axis,
+        ),
+      )
+    }
+    await body.evaluate((el) => {
+      el.style.width = ''
+    })
+    await viewport.evaluate((el) => el.scrollTo(0, 0))
+    await more.click()
+    await trail.locator('.ancestors').getByText('Documents', { exact: true }).click()
+    assert.equal(await current.innerText(), 'Documents')
+    await click('根目录')
+    await page.locator('.row-link').getByText('Users', { exact: true }).waitFor()
+    await page.getByTitle('恢复此项').last().click()
     await click('选择文件夹')
     await click('开始恢复')
     await click('完成')
@@ -142,6 +228,32 @@ test('desktop workflow from local build', async () => {
     assert.equal(await page.evaluate(() => localStorage.preferences.includes('test-secret')), false)
     await click('设置')
     await page.getByText(/^ResticCabin \d+\.\d+\.\d+$/).waitFor()
+    // Verify nested scrolling stays local when many repositories and backup sources are present.
+    await page.evaluate(() => {
+      const prefs = JSON.parse(localStorage.preferences)
+      const folders = Array.from({ length: 30 }, (_, i) => '/Volumes/Work/Project-' + i)
+      prefs.folders[prefs.recent[0]] = { selected: folders, extra: folders }
+      prefs.recent.push(...folders.map((_, i) => '/Volumes/Backup/Archive-' + i))
+      localStorage.preferences = JSON.stringify(prefs)
+    })
+    await page.reload()
+    await click('重新检测')
+    await page.locator('.toast').waitFor()
+    await click('重新检测')
+    await page.locator('.repo-list .scroll-track.y').waitFor()
+    await click('浅色')
+    await page.locator('.repo-list .repo').first().click()
+    await page.getByPlaceholder('输入密码以解锁').fill('test-secret')
+    await click('解锁仓库')
+    await click('立即备份')
+    await page.locator('.path-box .scroll-track.y').waitFor()
+    await shot('scroll-areas')
+    const dialogList = page.locator('.path-box .scroll-viewport')
+    await dialogList.focus()
+    await page.keyboard.press('End')
+    await page.waitForFunction(() => document.querySelector('.path-box .scroll-viewport').scrollTop > 0)
+    assert.equal(await viewport.evaluate((el) => el.scrollTop), 0)
+    await click('取消')
     assert.deepEqual(errors, [])
   } finally {
     await browser.close()

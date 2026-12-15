@@ -28,6 +28,7 @@ import {
 } from '@lucide/vue'
 import Landscape from './Landscape.vue'
 import Sources from './Sources.vue'
+import ScrollArea from './ScrollArea.vue'
 import Snapshots from './Snapshots.vue'
 import Dialogs from './Dialogs.vue'
 import {
@@ -67,7 +68,7 @@ const themes = [
   ['system', '跟随系统', Monitor],
 ] as const
 const dialogs = ref<InstanceType<typeof Dialogs>>()
-const content = ref<HTMLElement>()
+const content = ref<InstanceType<typeof ScrollArea>>()
 const snapshotKey = ref(0)
 watch([page, root], () => content.value?.scrollTo(0, 0))
 onMounted(init)
@@ -106,7 +107,7 @@ function forget(path: string) {
           <span v-if="id === 'snapshots' && root" class="count right">{{ snapshots.length }}</span>
         </button>
       </nav>
-      <div v-if="info.version" class="repo-list">
+      <ScrollArea v-if="info.version" class="repo-list">
         <div class="eyebrow">
           本地仓库
           <button
@@ -130,7 +131,7 @@ function forget(path: string) {
           ><span class="dot right" v-if="path === root" /><LockKeyhole v-else class="right" />
         </button>
         <button class="repo add" @click="dialogs?.open(false)"><Plus />打开仓库</button>
-      </div>
+      </ScrollArea>
       <div class="side-bottom">
         <button v-if="root" class="repo" @click="lock"><LockKeyhole />锁定仓库</button>
         <button class="repo" :class="{ active: page === 'settings' }" @click="navigate('settings')">
@@ -171,7 +172,7 @@ function forget(path: string) {
           </button>
         </div>
       </header>
-      <div class="scroll" ref="content">
+      <ScrollArea class="scroll" ref="content">
         <div class="content">
           <template v-if="!info.version && page !== 'history'">
             <section class="hero">
@@ -231,7 +232,7 @@ function forget(path: string) {
           </template>
           <Sources v-if="page === 'overview'" />
           <template v-else-if="page === 'snapshots' && info.version">
-            <Snapshots v-if="root" :key="root + snapshotKey" />
+            <Snapshots v-if="root" :key="root + snapshotKey" @navigate="content?.scrollTo(0, 0)" />
             <div v-else class="empty card">
               <FolderLock />
               <h2>打开仓库以浏览快照</h2>
@@ -305,7 +306,7 @@ function forget(path: string) {
             </div>
           </template>
         </div>
-      </div>
+      </ScrollArea>
     </main>
   </div>
   <Dialogs ref="dialogs" />

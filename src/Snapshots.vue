@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref, computed } from 'vue'
+import Breadcrumbs from './Breadcrumbs.vue'
 import {
   Search,
   Folder,
@@ -24,6 +25,7 @@ import {
   type Entry,
 } from './store'
 
+const emit = defineEmits<{ navigate: [] }>()
 const query = ref('')
 const current = ref<Snapshot>()
 const directory = ref('')
@@ -35,12 +37,12 @@ const results = computed(() =>
   ),
 )
 const files = computed(() => entries.value.filter((entry) => match(entry.name)))
-const crumbs = computed(() => directory.value.split('/').filter(Boolean))
 function browse(s: Snapshot, path = '/') {
   list(s.id, path, (data) => {
     query.value = ''
     current.value = s
     directory.value = path
+    emit('navigate')
     entries.value = data.sort(
       (a, b) => Number(b.type === 'dir') - Number(a.type === 'dir') || a.name.localeCompare(b.name),
     )
@@ -54,8 +56,8 @@ function backToList() {
   current.value = undefined
   query.value = ''
 }
-function go(level: number) {
-  if (current.value) browse(current.value, '/' + crumbs.value.slice(0, level).join('/'))
+function go(path: string) {
+  if (current.value) browse(current.value, path)
 }
 </script>
 <template>
@@ -68,25 +70,22 @@ function go(level: number) {
         <RotateCcw />{{ directory === '/' ? '恢复整个快照' : '恢复此文件夹' }}
       </button>
     </div>
-    <div class="card">
+    <div class="card file-card">
       <div class="row crumbs">
-        <div class="grow trail">
-          <button class="text" @click="go(0)">根目录</button>
-          <template v-for="(c, i) in crumbs" :key="i"
-            ><ChevronRight /><button @click="go(i + 1)">{{ c }}</button></template
-          >
-        </div>
+        <Breadcrumbs :path="directory" @select="go" />
         <label class="search"
           ><Search /><input type="search" v-model="query" placeholder="搜索当前目录"
         /></label>
       </div>
       <div class="row" v-for="file in files" :key="file.path">
         <button v-if="file.type === 'dir'" class="grow row-link" @click="browse(current, file.path)">
-          <Folder class="accent" /><strong>{{ file.name }}</strong
+          <Folder class="accent" /><strong :title="file.name">{{ file.name }}</strong
           ><ChevronRight />
         </button>
         <div v-else class="grow row-link">
-          <component :is="file.type === 'symlink' ? Link2 : File" /><strong>{{ file.name }}</strong>
+          <component :is="file.type === 'symlink' ? Link2 : File" /><strong :title="file.name">{{
+            file.name
+          }}</strong>
         </div>
         <span class="muted">{{ size(file.size) }}</span>
         <span class="muted">{{ date(file.mtime) }}</span>

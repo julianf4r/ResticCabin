@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch, nextTick } from 'vue'
+import ScrollArea from './ScrollArea.vue'
 import {
   Eye,
   EyeOff,
@@ -119,125 +120,133 @@ function submit() {
 </script>
 <template>
   <dialog ref="modal" @cancel.prevent="dismiss" aria-labelledby="modal-title">
-    <div v-if="job && !connecting" class="working">
-      <h2 id="modal-title">
-        <LoaderCircle class="spin" />{{ job }}中…
-        <span class="right" v-if="pct != null">{{ pct }}%</span>
-      </h2>
-      <progress :value="pct ?? undefined" max="100" />
-      <p v-if="progress.total_bytes">
-        {{ size(progress.bytes_done ?? 0) }} / {{ size(progress.total_bytes) }}
-      </p>
-      <small v-if="progress.current_files?.length">{{ progress.current_files[0] }}</small>
-      <button
-        v-if="['备份文件', '恢复文件', '检查仓库'].includes(job)"
-        :disabled="stopping"
-        class="button right"
-        @click="cancel"
-      >
-        {{ stopping ? '正在取消…' : '取消操作' }}
-      </button>
-    </div>
-    <form v-else @submit.prevent="submit">
-      <div class="dialog-title">
-        <h2 id="modal-title">{{ dialog ? titles[dialog] : '操作未完成' }}</h2>
-        <button type="button" class="right icon-button" @click="dismiss" :disabled="!!job" title="关闭">
-          <X />
+    <ScrollArea class="dialog-scroll">
+      <div v-if="job && !connecting" class="working">
+        <h2 id="modal-title">
+          <LoaderCircle class="spin" />{{ job }}中…
+          <span class="right" v-if="pct != null">{{ pct }}%</span>
+        </h2>
+        <progress :value="pct ?? undefined" max="100" />
+        <p v-if="progress.total_bytes">
+          {{ size(progress.bytes_done ?? 0) }} / {{ size(progress.total_bytes) }}
+        </p>
+        <small v-if="progress.current_files?.length">{{ progress.current_files[0] }}</small>
+        <button
+          v-if="['备份文件', '恢复文件', '检查仓库'].includes(job)"
+          :disabled="stopping"
+          class="button right"
+          @click="cancel"
+        >
+          {{ stopping ? '正在取消…' : '取消操作' }}
         </button>
       </div>
-      <fieldset :disabled="!!job">
-        <template v-if="connecting">
-          <div class="field">
-            {{ creating ? '仓库位置 · 请选择空文件夹' : '仓库位置' }}
-            <button type="button" class="picker" @click="choose">
-              <FolderOpen /><span>{{ folder || '选择本机或外接硬盘上的文件夹' }}</span>
-            </button>
-          </div>
-          <label class="field"
-            >仓库密码
-            <span class="input"
-              ><LockKeyhole /><input
-                :type="visible ? 'text' : 'password'"
-                v-model="password"
-                :placeholder="creating ? '设置加密密码' : '输入密码以解锁'"
-                autocomplete="off"
-              />
-              <button
-                type="button"
-                class="icon-button"
-                :title="visible ? '隐藏密码' : '显示密码'"
-                @click.prevent="visible = !visible"
-              >
-                <EyeOff v-if="visible" /><Eye v-else />
+      <form v-else @submit.prevent="submit">
+        <div class="dialog-title">
+          <h2 id="modal-title">{{ dialog ? titles[dialog] : '操作未完成' }}</h2>
+          <button
+            type="button"
+            class="right icon-button"
+            @click="dismiss"
+            :disabled="!!job"
+            title="关闭"
+          >
+            <X />
+          </button>
+        </div>
+        <fieldset :disabled="!!job">
+          <template v-if="connecting">
+            <div class="field">
+              {{ creating ? '仓库位置 · 请选择空文件夹' : '仓库位置' }}
+              <button type="button" class="picker" @click="choose">
+                <FolderOpen /><span>{{ folder || '选择本机或外接硬盘上的文件夹' }}</span>
               </button>
-            </span>
-          </label>
-          <label v-if="creating" class="field"
-            >确认密码
-            <span class="input"
-              ><LockKeyhole /><input
-                :type="visible ? 'text' : 'password'"
-                v-model="confirmation"
-                placeholder="再次输入密码"
-                autocomplete="off"
-            /></span>
-          </label>
-          <p class="hint">
-            <ShieldCheck />{{
-              creating
-                ? '请妥善保管密码。密码丢失后将无法恢复文件。'
-                : '密码仅用于本次解锁，锁定仓库或退出应用后清除。'
-            }}
-          </p>
-        </template>
-        <template v-else-if="dialog === 'backup'">
-          <p>将以下 {{ sources.selected.length }} 个文件夹备份为新快照</p>
-          <div class="path-box">
-            <div v-for="p in sources.selected" :key="p">{{ pretty(p) }}</div>
-          </div>
-          <p>保存到 {{ pretty(root) }}</p>
-        </template>
-        <template v-else-if="dialog === 'restore'">
-          <p>
-            快照 {{ restoring.id.slice(0, 8) }} ·
-            {{ restoring.path === '/' ? '全部文件' : restoring.path }}
-          </p>
-          <div class="field">
-            恢复位置
-            <button class="picker" type="button" @click="choose">
-              <FolderOpen /><span>{{ restoring.parent || '选择文件夹' }}</span>
+            </div>
+            <label class="field"
+              >仓库密码
+              <span class="input"
+                ><LockKeyhole /><input
+                  :type="visible ? 'text' : 'password'"
+                  v-model="password"
+                  :placeholder="creating ? '设置加密密码' : '输入密码以解锁'"
+                  autocomplete="off"
+                />
+                <button
+                  type="button"
+                  class="icon-button"
+                  :title="visible ? '隐藏密码' : '显示密码'"
+                  @click.prevent="visible = !visible"
+                >
+                  <EyeOff v-if="visible" /><Eye v-else />
+                </button>
+              </span>
+            </label>
+            <label v-if="creating" class="field"
+              >确认密码
+              <span class="input"
+                ><LockKeyhole /><input
+                  :type="visible ? 'text' : 'password'"
+                  v-model="confirmation"
+                  placeholder="再次输入密码"
+                  autocomplete="off"
+              /></span>
+            </label>
+            <p class="hint">
+              <ShieldCheck />{{
+                creating
+                  ? '请妥善保管密码。密码丢失后将无法恢复文件。'
+                  : '密码仅用于本次解锁，锁定仓库或退出应用后清除。'
+              }}
+            </p>
+          </template>
+          <template v-else-if="dialog === 'backup'">
+            <p>将以下 {{ sources.selected.length }} 个文件夹备份为新快照</p>
+            <ScrollArea class="path-box">
+              <div v-for="p in sources.selected" :key="p">{{ pretty(p) }}</div>
+            </ScrollArea>
+            <p>保存到 {{ pretty(root) }}</p>
+          </template>
+          <template v-else-if="dialog === 'restore'">
+            <p>
+              快照 {{ restoring.id.slice(0, 8) }} ·
+              {{ restoring.path === '/' ? '全部文件' : restoring.path }}
+            </p>
+            <div class="field">
+              恢复位置
+              <button class="picker" type="button" @click="choose">
+                <FolderOpen /><span>{{ restoring.parent || '选择文件夹' }}</span>
+              </button>
+            </div>
+            <p class="hint"><ShieldCheck />将在所选位置新建子文件夹，保留原目录结构并验证恢复结果。</p>
+          </template>
+          <template v-else-if="dialog === 'done'">
+            <p class="hint"><CircleCheck />文件已恢复并通过校验，保存在以下位置</p>
+            <ScrollArea class="path-box">{{ restoring.target }}</ScrollArea>
+          </template>
+          <ScrollArea v-if="error" class="error" role="alert">
+            <CircleAlert /><span>{{ error }}</span>
+          </ScrollArea>
+          <div class="actions">
+            <button v-if="dialog && dialog !== 'done'" type="button" class="button" @click="dismiss">
+              取消
+            </button>
+            <button class="button primary">
+              <LoaderCircle v-if="job" class="spin" />{{
+                job
+                  ? '请稍候…'
+                  : creating
+                    ? '创建仓库'
+                    : connecting
+                      ? '解锁仓库'
+                      : dialog === 'backup'
+                        ? '开始备份'
+                        : dialog === 'restore'
+                          ? '开始恢复'
+                          : '完成'
+              }}
             </button>
           </div>
-          <p class="hint"><ShieldCheck />将在所选位置新建子文件夹，保留原目录结构并验证恢复结果。</p>
-        </template>
-        <template v-else-if="dialog === 'done'">
-          <p class="hint"><CircleCheck />文件已恢复并通过校验，保存在以下位置</p>
-          <div class="path-box">{{ restoring.target }}</div>
-        </template>
-        <div v-if="error" class="error" role="alert">
-          <CircleAlert /><span>{{ error }}</span>
-        </div>
-        <div class="actions">
-          <button v-if="dialog && dialog !== 'done'" type="button" class="button" @click="dismiss">
-            取消
-          </button>
-          <button class="button primary">
-            <LoaderCircle v-if="job" class="spin" />{{
-              job
-                ? '请稍候…'
-                : creating
-                  ? '创建仓库'
-                  : connecting
-                    ? '解锁仓库'
-                    : dialog === 'backup'
-                      ? '开始备份'
-                      : dialog === 'restore'
-                        ? '开始恢复'
-                        : '完成'
-            }}
-          </button>
-        </div>
-      </fieldset>
-    </form>
+        </fieldset>
+      </form>
+    </ScrollArea>
   </dialog>
 </template>
