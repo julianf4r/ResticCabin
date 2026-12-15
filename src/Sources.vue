@@ -3,7 +3,15 @@ import { computed } from 'vue'
 import { FolderPlus, Folder, X, Check } from '@lucide/vue'
 import { addSources, removeSource, paths, sources, pretty, basename } from './store'
 
-const all = computed(() => paths.value.every((p) => sources.value.selected.includes(p)))
+const selected = computed({
+  get: () => sources.value.selected,
+  set(value: string[]) {
+    // Changing the backup selection must keep every listed folder.
+    sources.value.extra = paths.value
+    sources.value.selected = value
+  },
+})
+const all = computed(() => paths.value.every((p) => selected.value.includes(p)))
 </script>
 
 <template>
@@ -11,7 +19,7 @@ const all = computed(() => paths.value.every((p) => sources.value.selected.inclu
     <div class="section-head">
       <h2>备份来源</h2>
       <template v-if="paths.length">
-        <span class="muted">已选 {{ sources.selected.length }} 项</span>
+        <span class="muted">已选 {{ selected.length }} 项</span>
         <button class="button right" @click="addSources"><FolderPlus />添加文件夹</button>
       </template>
     </div>
@@ -26,20 +34,22 @@ const all = computed(() => paths.value.every((p) => sources.value.selected.inclu
       <span class="muted">选择一个或多个要备份的文件夹</span>
     </button>
     <div v-else class="card sources">
-      <label class="source" v-for="path in paths" :key="path">
+      <div class="source" v-for="path in paths" :key="path">
         <span class="source-icon blue"><Folder /></span>
         <span class="grow">
           <strong>{{ basename(path) }}</strong>
           <small :title="path">{{ pretty(path) }}</small>
         </span>
-        <button class="icon-button" title="从列表移除" @click.prevent="removeSource(path)">
+        <button type="button" class="icon-button" title="从列表移除" @click="removeSource(path)">
           <X />
         </button>
-        <input type="checkbox" :value="path" v-model="sources.selected" />
-        <span class="tick"><Check /></span>
-      </label>
+        <label class="source-toggle">
+          <input type="checkbox" :aria-label="path" :value="path" v-model="selected" />
+          <span class="tick"><Check /></span>
+        </label>
+      </div>
       <div class="source-foot">
-        <button class="text" @click="sources.selected = all ? [] : [...paths]">
+        <button class="text" @click="selected = all ? [] : [...paths]">
           {{ all ? '取消全选' : '全选' }}
         </button>
         <span class="right">共 {{ paths.length }} 个文件夹</span>
