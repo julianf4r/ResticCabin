@@ -3,7 +3,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 
 // Keep generated Tauri permission files off exFAT volumes with AppleDouble sidecars.
-process.env.CARGO_TARGET_DIR ??= join(homedir(), 'Library/Caches/ResticBrowser/cargo-target')
+process.env.CARGO_TARGET_DIR ??= join(homedir(), 'Library/Caches/ResticCabin/cargo-target')
 const result = spawnSync('tauri', process.argv.slice(2), { stdio: 'inherit' })
 if (result.error) throw result.error
 process.exit(result.status ?? 1)

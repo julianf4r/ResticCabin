@@ -81,6 +81,8 @@ test('desktop workflow from local build', async () => {
         })
     }
     await page.getByText('文稿', { exact: true }).waitFor()
+    assert.equal(await page.title(), 'ResticCabin')
+    assert.equal(await page.locator('.brand').innerText(), 'ResticCabin')
     await page.getByText('请先安装 Restic').waitFor()
     await page.getByText('brew install restic').waitFor()
     await shot('install')
@@ -124,6 +126,8 @@ test('desktop workflow from local build', async () => {
     await click('快照浏览')
     await page.getByText('打开仓库以浏览快照').waitFor()
     assert.equal(await page.evaluate(() => localStorage.preferences.includes('test-secret')), false)
+    await click('设置')
+    await page.getByText(/^ResticCabin \d+\.\d+\.\d+$/).waitFor()
     assert.deepEqual(errors, [])
   } finally {
     await browser.close()

@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Restic Browser",
+  "productName": "ResticCabin",
   "version": "0.1.0",
-  "identifier": "app.resticbrowser.desktop",
+  "identifier": "org.oranjee.resticcabin",
   "build": {
     "beforeDevCommand": "pnpm dev",
     "devUrl": "http://localhost:1420",
@@ -12,7 +12,7 @@
   "app": {
     "windows": [
       {
-        "title": "Restic Browser",
+        "title": "ResticCabin",
         "width": 1130,
         "height": 760,
         "minWidth": 880,

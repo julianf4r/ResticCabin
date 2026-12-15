@@ -1,4 +1,4 @@
-# Restic Browser
+# ResticCabin
 
 macOS 本地文件夹备份工具，使用 Tauri 2、Vue 3 和系统安装的 Restic。支持本机和外接磁盘，提供浅色、深色与跟随系统三种外观。
 
@@ -22,24 +22,3 @@ macOS 本地文件夹备份工具，使用 Tauri 2、Vue 3 和系统安装的 Re
 应用会在所选位置下新建以 `Restic-` 开头的文件夹，保留快照内的完整目录层级，默认验证恢复结果。中断恢复可能留下已写入的文件。概览中的「检查仓库」检查索引和快照结构，不会逐块读取全部备份数据。
 
 应用在本机记录仓库路径、备份来源、外观设置和最近 100 条操作记录。从列表移除仓库不会删除仓库文件。当前版本按需手动备份文件夹，不创建可启动的系统镜像。
-
-## 从源码运行
-
-在 macOS 上准备 Xcode 命令行工具、Rust、Node.js 和 pnpm。执行以下命令。
-
-```sh
-pnpm install
-pnpm tauri dev
-```
-
-构建过程中不会下载或打包 Restic。运行 `pnpm tauri build` 生成本机签名的应用，默认位于 `~/Library/Caches/ResticBrowser/cargo-target/release/bundle/macos/`。
-
-## 验证
-
-```sh
-pnpm build
-pnpm test
-CARGO_TARGET_DIR="$HOME/Library/Caches/ResticBrowser/cargo-target" cargo test --manifest-path src-tauri/Cargo.toml
-```
-
-界面测试使用本机 Chrome，离线加载构建产物并模拟桌面接口。安装 Restic 后，给上面的 `cargo test` 命令追加 `-- --include-ignored`，即可在临时目录中验证真实备份和恢复。

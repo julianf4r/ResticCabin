@@ -2287,7 +2287,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "restic-browser"
+name = "restic-cabin"
 version = "0.1.0"
 dependencies = [
  "serde",

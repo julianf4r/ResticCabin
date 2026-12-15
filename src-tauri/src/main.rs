@@ -128,5 +128,5 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![execute, folders, info, cancel])
         .run(tauri::generate_context!())
-        .expect("无法运行 Restic Browser");
+        .expect("无法运行 ResticCabin");
 }

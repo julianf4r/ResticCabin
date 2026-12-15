@@ -92,7 +92,7 @@ function forget(path: string) {
   <div class="shell" :inert="!!job">
     <aside data-tauri-drag-region>
       <div class="brand" data-tauri-drag-region>
-        <img src="./mark.svg" alt="" draggable="false" />Restic Browser
+        <img src="./mark.svg" alt="" draggable="false" />ResticCabin
       </div>
       <nav>
         <button
@@ -295,7 +295,7 @@ function forget(path: string) {
             <div class="card row">
               <Archive />
               <div class="grow">
-                <strong>Restic Browser 0.1.0</strong
+                <strong>ResticCabin 0.1.0</strong
                 ><small
                   >{{ info.version ? '系统 Restic ' + info.version : '未检测到 Restic' }} ·
                   密码仅在解锁期间保留</small
