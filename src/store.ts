@@ -302,7 +302,6 @@ export function requestRestore(id: string, path = '/') {
   dialog.value = 'restore'
 }
 export function restore() {
-  dialog.value = ''
   return task(
     '恢复文件',
     async () => {

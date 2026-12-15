@@ -18,6 +18,7 @@ import {
   prefs,
   stopping,
   root,
+  basename,
   pretty,
   dialog,
   job,
@@ -219,7 +220,17 @@ function submit() {
                 <FolderOpen /><span>{{ restoring.parent || '选择文件夹' }}</span>
               </button>
             </div>
-            <p class="hint"><ShieldCheck />将在所选位置新建子文件夹，保留原目录结构并验证恢复结果。</p>
+            <p class="hint">
+              <ShieldCheck />
+              <span v-if="restoring.path === '/'"
+                >将在所选位置新建独立文件夹，保留快照的完整目录结构并校验恢复结果。</span
+              >
+              <span v-else
+                >将在所选位置直接恢复「{{
+                  basename(restoring.path)
+                }}」并校验，跳过上级目录。遇到同名文件或文件夹时会停止。</span
+              >
+            </p>
           </template>
           <p v-else-if="dialog === 'clearHistory'">
             将永久删除本机上所有仓库的

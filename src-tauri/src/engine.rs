@@ -123,18 +123,45 @@ pub fn snapshot_id(id: &str) -> Result<&str> {
     }
 }
 
-fn literal(path: &str) -> Result<String> {
-    if !path.starts_with('/') || path.split('/').any(|c| c == ".." || c == ".") {
+fn validate_snapshot_path(path: &str) -> Result<()> {
+    if path == "/" {
+        return Ok(());
+    }
+    if !path.starts_with('/')
+        || path.contains('\0')
+        || path[1..].split('/').any(|c| matches!(c, "" | "." | ".."))
+    {
         return Err("快照内路径无效。".into());
     }
-    let mut pattern = String::new();
-    for c in path.chars() {
+    Ok(())
+}
+
+// Restic treats --include as a glob relative to the selected snapshot subtree.
+fn include_name(name: &str) -> String {
+    let mut pattern = String::from("/");
+    for c in name.chars() {
         if "*?[\\]".contains(c) {
             pattern.push('\\');
         }
         pattern.push(c);
     }
-    Ok(pattern)
+    pattern
+}
+
+fn create_snapshot_directory(parent: &Path, id: &str) -> Result<PathBuf> {
+    let base = format!("Restic-{}", &id[..8]);
+    let mut target = parent.join(&base);
+    let mut n = 1;
+    loop {
+        match fs::create_dir(&target) {
+            Ok(()) => return Ok(target),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                n += 1;
+                target = parent.join(format!("{base}-{n}"));
+            }
+            Err(e) => return Err(e.to_string()),
+        }
+    }
 }
 
 impl Vault {
@@ -254,7 +281,7 @@ impl Vault {
     }
 
     pub fn list(&self, id: &str, path: &str) -> Result<Value> {
-        literal(path)?;
+        validate_snapshot_path(path)?;
         self.run(&["ls", snapshot_id(id)?, path], &|_| {})
     }
 
@@ -291,40 +318,50 @@ impl Vault {
         progress: &impl Fn(Value),
     ) -> Result<Value> {
         let id = snapshot_id(id)?;
-        let pattern = literal(path)?;
+        validate_snapshot_path(path)?;
         let parent = directory(parent)?;
         if parent.starts_with(&self.root) {
             return Err("请在仓库外选择恢复位置。".into());
         }
-        let mut target = parent.join(format!("Restic-{}", &id[..8]));
-        let mut n = 1;
-        loop {
-            match fs::create_dir(&target) {
-                Ok(()) => break,
-                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-                    n += 1;
-                    target = parent.join(format!("Restic-{}-{n}", &id[..8]));
-                }
+
+        let (snapshot, destination, target, include) = if path == "/" {
+            let target = create_snapshot_directory(&parent, id)?;
+            (id.to_owned(), target.clone(), target, None)
+        } else {
+            // Root the restore at the item's parent, then select just its literal name.
+            let (folder, name) = path.rsplit_once('/').ok_or("快照内路径无效。")?;
+            let target = parent.join(name);
+            // A dangling symlink also occupies the name. Never merge existing directories.
+            match fs::symlink_metadata(&target) {
+                Ok(_) => return Err(format!("恢复位置中已存在「{name}」，请选择其他文件夹。")),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
                 Err(e) => return Err(e.to_string()),
             }
-        }
+            let snapshot = if folder.is_empty() {
+                id.to_owned()
+            } else {
+                format!("{id}:{folder}")
+            };
+            (snapshot, parent, target, Some(include_name(name)))
+        };
+
         let mut args = vec![
             "restore",
-            id,
+            &snapshot,
             "--target",
-            target.to_str().ok_or("恢复位置编码无效。")?,
+            destination.to_str().ok_or("恢复位置编码无效。")?,
             "--verify",
             "--overwrite",
             "never",
         ];
-        if path != "/" {
-            args.extend(["--include", &pattern])
+        if let Some(pattern) = include.as_deref() {
+            args.extend(["--include", pattern]);
         }
         let result = self
             .run(&args, progress)
             .map_err(|e| format!("{e}\n恢复未完成，请检查 {}", target.display()))?;
-        if result["files_restored"].as_u64() == Some(0) {
-            return Err("未匹配到待恢复的文件。".into());
+        if result["files_restored"].as_u64() == Some(0) || fs::symlink_metadata(&target).is_err() {
+            return Err("未恢复所选内容，请检查快照路径和恢复位置。".into());
         }
         Ok(json!({"target":target,"summary":result}))
     }
@@ -358,7 +395,11 @@ mod tests {
     #[test]
     fn reject_invalid_inputs() {
         assert!(snapshot_id("latest").is_err());
-        assert!(literal("/a/../b").is_err());
+        for path in [
+            "", "relative", "/a/../b", "/./b", "//", "/a/", "/a//b", "/a\0b",
+        ] {
+            assert!(validate_snapshot_path(path).is_err());
+        }
         assert!(Vault::new(Path::new("s3:example"), "test".into(), PathBuf::new()).is_err());
         let dir = tempdir().unwrap();
         assert!(Vault::new(dir.path(), "a\nb".into(), PathBuf::new()).is_err());
@@ -385,6 +426,13 @@ mod tests {
         let other = source.join("星空.txt");
         fs::write(&selected, "你好").unwrap();
         fs::write(&other, "other").unwrap();
+        let photos = source.join("照片 [1]");
+        let nested = photos.join("2026");
+        fs::create_dir_all(&nested).unwrap();
+        fs::write(nested.join("海边.jpg"), "photo").unwrap();
+        fs::create_dir(source.join("照片 1")).unwrap();
+        let empty = source.join("空目录");
+        fs::create_dir(&empty).unwrap();
         let v = Vault::new(&repo, "密码 with spaces".into(), binary.clone()).unwrap();
         v.init().unwrap();
         assert_eq!(v.snapshots().unwrap(), json!([]));
@@ -400,23 +448,53 @@ mod tests {
                 .as_array()
                 .unwrap()
                 .len(),
-            2
+            5
         );
         assert!(v.restore(id, "/", &repo, &noop).is_err());
+        let output = base.join("恢复位置");
+        fs::create_dir(&output).unwrap();
         let restore = |path: &str| {
-            let result = v.restore(id, path, &base, &noop).unwrap();
+            let result = v.restore(id, path, &output, &noop).unwrap();
             PathBuf::from(result["target"].as_str().unwrap())
         };
         let one = restore(selected.to_str().unwrap());
-        let all = restore("/");
-        assert_ne!(one, all);
-        let restored = |root: &Path, file: &Path| root.join(file.strip_prefix("/").unwrap());
+        assert_eq!(one, output.join("星*.txt"));
+        assert_eq!(fs::read_to_string(&one).unwrap(), "你好");
+        assert_eq!(fs::read_dir(&output).unwrap().count(), 1);
+
+        let folder = restore(photos.to_str().unwrap());
+        assert_eq!(folder, output.join("照片 [1]"));
         assert_eq!(
-            fs::read_to_string(restored(&one, &selected)).unwrap(),
-            "你好"
+            fs::read_to_string(folder.join("2026/海边.jpg")).unwrap(),
+            "photo"
         );
-        assert!(!restored(&one, &other).exists());
-        assert_eq!(fs::read_to_string(restored(&all, &other)).unwrap(), "other");
+        assert_eq!(fs::read_dir(&output).unwrap().count(), 2);
+        assert!(restore(empty.to_str().unwrap()).is_dir());
+
+        // Conflicts must neither overwrite a file nor merge into an existing folder.
+        fs::write(&one, "keep").unwrap();
+        assert!(v
+            .restore(id, selected.to_str().unwrap(), &output, &noop)
+            .unwrap_err()
+            .contains("已存在"));
+        assert_eq!(fs::read_to_string(&one).unwrap(), "keep");
+        assert!(v
+            .restore(id, photos.to_str().unwrap(), &output, &noop)
+            .unwrap_err()
+            .contains("已存在"));
+        std::os::unix::fs::symlink("missing", output.join("星空.txt")).unwrap();
+        assert!(v
+            .restore(id, other.to_str().unwrap(), &output, &noop)
+            .unwrap_err()
+            .contains("已存在"));
+
+        let all = restore("/");
+        assert_eq!(all, output.join(format!("Restic-{}", &id[..8])));
+        assert_eq!(
+            fs::read_to_string(all.join(other.strip_prefix("/").unwrap())).unwrap(),
+            "other"
+        );
+        assert_eq!(restore("/"), output.join(format!("Restic-{}-2", &id[..8])));
         assert_eq!(v.check(&noop).unwrap()["num_errors"], 0);
     }
 }

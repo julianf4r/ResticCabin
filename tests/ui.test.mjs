@@ -35,15 +35,19 @@ test('desktop workflow from local build', async () => {
       const home = '/Users/test'
       let backups = []
       let checks = 0
+      let restoreCount = 0
+      window.restoredPaths = []
       window.__TAURI_INTERNALS__ = {
         metadata: { currentWindow: { label: 'main' } },
         transformCallback: () => 1,
-        invoke: async (cmd, { action, multiple } = {}) => {
+        invoke: async (cmd, { action, multiple, title } = {}) => {
           if (cmd === 'info')
             return {
               version: ++checks > 2 ? '0.20.0' : null,
               home,
             }
+          if (cmd === 'folders' && title === '选择恢复位置')
+            return [restoreCount++ === 0 ? '/Existing' : '/Recovered']
           if (cmd === 'folders')
             return multiple
               ? ['/Volumes/Work/Projects', '/Volumes/Work/Photos']
@@ -81,7 +85,13 @@ test('desktop workflow from local build', async () => {
             }
             return rows
           }
-          if (action.type === 'restore') return { target: '/tmp/Restic-aaaaaaaa' }
+          if (action.type === 'restore') {
+            if (action.parent === '/Existing') throw '恢复位置中已存在「Documents」，请选择其他文件夹。'
+            window.restoredPaths.push(action.path)
+            const name =
+              action.path === '/' ? 'Restic-' + action.id.slice(0, 8) : action.path.split('/').pop()
+            return { target: action.parent + '/' + name }
+          }
         },
       }
     }, levels)
@@ -230,16 +240,42 @@ test('desktop workflow from local build', async () => {
     await more.click()
     await trail.locator('.ancestors').getByText('Documents', { exact: true }).click()
     assert.equal(await current.innerText(), 'Documents')
-    await click('根目录')
-    await page.locator('.row-link').getByText('Users', { exact: true }).waitFor()
-    await page.getByTitle('恢复此项').last().click()
+    const finishRestore = async (name) => {
+      await click('开始恢复')
+      await page.getByText('恢复完成', { exact: true }).waitFor()
+      assert.equal(await page.locator('.path-box').innerText(), '/Recovered/' + name)
+      await click('完成')
+    }
+    await click('恢复此文件夹')
     await click('选择文件夹')
     await click('开始恢复')
-    await click('完成')
+    await page
+      .getByRole('alert')
+      .getByText(/已存在/)
+      .waitFor()
+    await click('/Existing')
+    await finishRestore('Documents')
+    await page.getByTitle('恢复此项').first().click()
+    await click('选择文件夹')
+    await finishRestore('ChatGPT')
+    await page.getByTitle('恢复此项').last().click()
+    await click('选择文件夹')
+    await finishRestore('notes-0.txt')
+    await click('根目录')
+    await page.locator('.row-link').getByText('Users', { exact: true }).waitFor()
+    await click('恢复整个快照')
+    await click('选择文件夹')
+    await finishRestore('Restic-aaaaaaaa')
+    assert.deepEqual(await page.evaluate(() => window.restoredPaths), [
+      '/Users/test/Documents',
+      '/Users/test/Documents/ChatGPT',
+      '/Users/test/Documents/notes-0.txt',
+      '/',
+    ])
     await click('活动记录')
     const preferences = () => page.evaluate(() => JSON.parse(localStorage.preferences))
     const beforeClear = await preferences()
-    assert.equal(beforeClear.history.length, 3)
+    assert.equal(beforeClear.history.length, 7)
     await click('清空日志')
     await click('取消')
     assert.deepEqual(await preferences(), beforeClear)
