@@ -489,6 +489,33 @@ header {
   margin: 8px 0 7px;
   letter-spacing: -0.7px;
 }
+.repo-heading,
+.repo-location {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.repo-heading {
+  margin: 8px 0 7px;
+}
+.repo-heading h2 {
+  min-width: 0;
+  margin: 0;
+}
+.repo-heading .icon-button {
+  color: var(--secondary);
+}
+.repo-heading .lucide,
+.repo-location .lucide {
+  width: 16px;
+  height: 16px;
+}
+.repo-location {
+  align-items: flex-start;
+  font-size: 13px;
+  user-select: text;
+  -webkit-user-select: text;
+}
 .intro p {
   font-size: 14px;
 }
@@ -796,6 +823,7 @@ dialog::backdrop {
 }
 fieldset,
 .field {
+  min-width: 0;
   display: grid;
   gap: 17px;
 }

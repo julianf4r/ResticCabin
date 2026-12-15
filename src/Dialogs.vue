@@ -6,6 +6,7 @@ import {
   Eye,
   EyeOff,
   FolderOpen,
+  Tag,
   X,
   LockKeyhole,
   ShieldCheck,
@@ -20,6 +21,8 @@ import {
   stopping,
   root,
   basename,
+  repositoryName,
+  setRepositoryName,
   pretty,
   dialog,
   job,
@@ -37,6 +40,8 @@ import {
 
 const modal = ref<HTMLDialogElement>()
 const folder = ref('')
+const name = ref('')
+const nameInput = ref<HTMLInputElement>()
 const password = ref('')
 const confirmation = ref('')
 const visible = ref(false)
@@ -45,6 +50,7 @@ const connecting = computed(() => creating.value || dialog.value === 'open')
 const titles = {
   create: '新建仓库',
   open: '打开仓库',
+  rename: '重命名仓库',
   backup: '确认备份',
   exclusions: '排除规则',
   restore: '恢复文件',
@@ -78,7 +84,10 @@ watch(dialog, () => {
   password.value = ''
   confirmation.value = ''
   visible.value = false
-  if (!dialog.value) folder.value = ''
+  if (!dialog.value) {
+    folder.value = ''
+    name.value = ''
+  }
 })
 function open(create: boolean, rootPath = '') {
   error.value = ''
@@ -86,7 +95,17 @@ function open(create: boolean, rootPath = '') {
   dialog.value = create ? 'create' : 'open'
   if (rootPath) nextTick(() => modal.value?.querySelector<HTMLInputElement>('input')?.focus())
 }
-defineExpose({ open })
+function rename(path: string) {
+  error.value = ''
+  folder.value = path
+  name.value = repositoryName(path)
+  dialog.value = 'rename'
+  nextTick(() => {
+    nameInput.value?.focus()
+    nameInput.value?.select()
+  })
+}
+defineExpose({ open, rename })
 function dismiss() {
   if (job.value) return
   error.value = ''
@@ -117,7 +136,14 @@ function submit() {
       error.value = '两次输入的密码不一致。'
       return
     }
-    connect(folder.value, password.value)
+    connect(folder.value, password.value, name.value)
+  } else if (dialog.value === 'rename') {
+    try {
+      setRepositoryName(folder.value, name.value)
+      dismiss()
+    } catch {
+      error.value = '无法在本机保存仓库名称，请检查可用空间后重试。'
+    }
   } else if (dialog.value === 'backup') backup()
   else if (dialog.value === 'restore') {
     if (!restoring.value.parent) return choose()
@@ -167,13 +193,35 @@ function submit() {
           </button>
         </div>
         <fieldset :disabled="!!job">
-          <template v-if="connecting">
-            <div class="field">
-              {{ creating ? '仓库位置 · 请选择空文件夹' : '仓库位置' }}
-              <button type="button" class="picker" @click="choose">
-                <FolderOpen /><span>{{ folder || '选择本机或外接硬盘上的文件夹' }}</span>
-              </button>
-            </div>
+          <div v-if="connecting" class="field">
+            {{ creating ? '仓库位置 · 请选择空文件夹' : '仓库位置' }}
+            <strong v-if="!creating && folder" :title="repositoryName(folder)">{{
+              repositoryName(folder)
+            }}</strong>
+            <button type="button" class="picker" @click="choose">
+              <FolderOpen /><span :title="folder">{{ folder || '选择本机或外接硬盘上的文件夹' }}</span>
+            </button>
+          </div>
+          <div v-if="creating || dialog === 'rename'" class="field">
+            <label for="repo-name">仓库名称<span v-if="creating" class="muted">（选填）</span></label>
+            <span class="input">
+              <Tag />
+              <input
+                id="repo-name"
+                ref="nameInput"
+                v-model="name"
+                autocomplete="off"
+                :placeholder="folder ? basename(folder) : '默认使用文件夹名称'"
+              />
+            </span>
+          </div>
+          <template v-if="dialog === 'rename'">
+            <p class="repo-location">
+              <FolderOpen /><span>{{ pretty(folder) }}</span>
+            </p>
+            <p class="hint">名称仅在本机显示。留空可恢复为文件夹名。</p>
+          </template>
+          <template v-else-if="connecting">
             <label class="field"
               >仓库密码
               <span class="input"
@@ -227,7 +275,10 @@ function submit() {
                 </ScrollArea>
               </div>
             </template>
-            <p>保存到 {{ pretty(root) }}</p>
+            <p>
+              <span>保存到 {{ repositoryName(root) }}</span
+              ><br /><span class="muted">{{ pretty(root) }}</span>
+            </p>
           </template>
           <template v-else-if="dialog === 'restore'">
             <p>
@@ -275,6 +326,7 @@ function submit() {
             >
               确认清空
             </button>
+            <button v-else-if="dialog === 'rename'" class="button primary">保存名称</button>
             <button v-else class="button primary">
               <LoaderCircle v-if="job" class="spin" />{{
                 job

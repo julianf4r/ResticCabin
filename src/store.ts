@@ -73,7 +73,7 @@ export const progress = ref<Progress>({})
 export const notice = ref('')
 export const error = ref('')
 export const dialog = ref<
-  'exclusions' | 'create' | 'open' | 'backup' | 'restore' | 'done' | 'clearHistory' | ''
+  'exclusions' | 'create' | 'rename' | 'open' | 'backup' | 'restore' | 'done' | 'clearHistory' | ''
 >('')
 export const restoring = ref({ id: '', path: '/', parent: '', target: '' })
 const draft = ref<SourceList>({ extra: [], selected: [] })
@@ -177,6 +177,21 @@ export function basename(path: string) {
   const separator = path.includes('\\') && !path.startsWith('/') ? /[\\/]/ : '/'
   return path.split(separator).pop() || path
 }
+const repositoryNames = ref<Record<string, string>>(
+  JSON.parse(localStorage.getItem('repositoryNames') || '{}'),
+)
+export function repositoryName(path: string) {
+  return repositoryNames.value[path] || basename(path)
+}
+export function setRepositoryName(path: string, value: string) {
+  const names = { ...repositoryNames.value }
+  const name = value.trim()
+  if (name && name !== basename(path)) names[path] = name
+  else delete names[path]
+  localStorage.setItem('repositoryNames', JSON.stringify(names))
+  repositoryNames.value = names
+}
+
 export function date(time: string) {
   return new Date(time).toLocaleString('zh-CN', {
     year: 'numeric',
@@ -255,7 +270,7 @@ async function task(label: string, fn: () => Promise<void>, record = false) {
 function setSnapshots(data: Snapshot[]) {
   snapshots.value = data.sort((a, b) => Date.parse(b.time) - Date.parse(a.time))
 }
-export function connect(folder: string, password: string) {
+export function connect(folder: string, password: string, name: string) {
   const create = dialog.value === 'create'
   return task(create ? '新建仓库' : '打开仓库', async () => {
     const data = await run<{ root: string; snapshots: Snapshot[] }>({
@@ -274,7 +289,15 @@ export function connect(folder: string, password: string) {
     setSnapshots(data.snapshots)
     dialog.value = ''
     page.value = 'overview'
-    if (create) log('新建仓库', '已启用密码加密')
+    if (create) {
+      log('新建仓库', '已启用密码加密')
+      try {
+        setRepositoryName(data.root, name)
+      } catch {
+        notify('仓库已创建，显示名称未能保存。')
+        return
+      }
+    }
     notify(create ? '仓库已创建' : '仓库已解锁')
   })
 }

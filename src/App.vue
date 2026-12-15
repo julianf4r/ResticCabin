@@ -6,6 +6,7 @@ import {
   Activity,
   Settings2,
   HardDrive,
+  Pencil,
   Plus,
   Sun,
   Moon,
@@ -47,7 +48,8 @@ import {
   paths,
   notice,
   notify,
-  basename,
+  repositoryName,
+  setRepositoryName,
   pretty,
   date,
   size,
@@ -88,6 +90,7 @@ function forget(path: string) {
   prefs.value.recent = prefs.value.recent.filter((p) => p !== path)
   delete prefs.value.folders[path]
   saveExclusions(path)
+  setRepositoryName(path, '')
   notify('已从列表移除，磁盘上的文件保持不变')
 }
 </script>
@@ -129,7 +132,7 @@ function forget(path: string) {
           :title="path"
           @click="path === root ? navigate('overview') : dialogs?.open(false, path)"
         >
-          <HardDrive /><span>{{ basename(path) }}</span
+          <HardDrive /><span>{{ repositoryName(path) }}</span
           ><span class="dot right" v-if="path === root" /><LockKeyhole v-else class="right" />
         </button>
         <button class="repo add" @click="dialogs?.open(false)"><Plus />打开仓库</button>
@@ -199,7 +202,18 @@ function forget(path: string) {
               <Landscape />
               <div class="intro">
                 <div class="badge"><ShieldCheck />{{ root ? '仓库已解锁' : '本地加密备份' }}</div>
-                <h2 :title="root">{{ root ? basename(root) : '从第一个仓库开始' }}</h2>
+                <div v-if="root" class="repo-heading">
+                  <h2 :title="repositoryName(root)">{{ repositoryName(root) }}</h2>
+                  <button
+                    class="icon-button"
+                    title="重命名仓库"
+                    aria-label="重命名仓库"
+                    @click="dialogs?.rename(root)"
+                  >
+                    <Pencil />
+                  </button>
+                </div>
+                <h2 v-else>从第一个仓库开始</h2>
                 <p :title="root">
                   {{ root ? pretty(root) : '将文件备份到本机或外接硬盘，随时从快照恢复。' }}
                 </p>
@@ -260,7 +274,7 @@ function forget(path: string) {
               <div class="row history" v-for="item in prefs.history" :key="item.time">
                 <CircleCheck v-if="item.success" class="accent" /><CircleAlert v-else class="danger" />
                 <div class="grow">
-                  <strong :title="item.repo">{{ item.label }} · {{ basename(item.repo) }}</strong>
+                  <strong :title="item.repo">{{ item.label }} · {{ repositoryName(item.repo) }}</strong>
                   <p>{{ item.detail }}</p>
                 </div>
                 <small>{{ date(item.time) }}</small>
@@ -277,9 +291,16 @@ function forget(path: string) {
                 <div class="row" v-for="path in prefs.recent" :key="path">
                   <HardDrive />
                   <div class="grow">
-                    <strong>{{ basename(path) }}</strong
+                    <strong :title="repositoryName(path)">{{ repositoryName(path) }}</strong
                     ><small :title="path">{{ pretty(path) }}</small>
                   </div>
+                  <button
+                    class="text"
+                    :aria-label="'重命名仓库 ' + repositoryName(path)"
+                    @click="dialogs?.rename(path)"
+                  >
+                    <Pencil />重命名
+                  </button>
                   <button v-if="root === path" class="text" @click="lock">锁定仓库</button>
                   <button v-else class="text" @click="forget(path)"><X />从列表移除</button>
                 </div>
